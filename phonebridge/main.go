@@ -72,6 +72,9 @@ type App struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--setup-firewall" {
+		os.Exit(setupFirewall())
+	}
 	app := &App{uploading: map[string]bool{}, changed: make(chan struct{}), fakeClip: os.Getenv("PB_FAKECLIP") == "1"}
 	inst := make([]byte, 6)
 	_, _ = rand.Read(inst)
@@ -85,6 +88,8 @@ func main() {
 	if err != nil {
 		fail("접속 암호를 만들 수 없어요: %v", err)
 	}
+
+	ensureFirewall()
 
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", defaultPort))
 	if err != nil {

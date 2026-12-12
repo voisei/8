@@ -121,6 +121,8 @@
 </head>
 <body>
 
+<div id="boot" class="lock"><div class="big">⏳</div><p class="hint">불러오는 중…</p></div>
+
 <div id="locked" class="lock" hidden>
   <div class="big">🔗</div>
   <h2>접속 정보가 없어요</h2>
@@ -227,6 +229,7 @@
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
+  $('boot').hidden = true;
   const params = new URLSearchParams(location.search);
   let token = params.get('t') || localStorage.getItem('pb_token') || '';
   if (!token) { $('locked').hidden = false; return; }
