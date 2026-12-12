@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PhoneBridge</string>
+    <string name="share_label">PC로 보내기</string>
+    <string name="tile_label">클립보드 → PC</string>
+    <string name="channel_name">PC 연결 상태</string>
+</resources>

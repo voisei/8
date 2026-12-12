@@ -4,9 +4,11 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +22,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +36,7 @@ var webFS embed.FS
 
 const (
 	defaultPort  = 8765
+	discoveryUDP = 8766
 	maxHistory   = 50
 	maxTextBytes = 1 << 20
 )
@@ -51,9 +55,10 @@ type FileInfo struct {
 }
 
 type App struct {
-	token string
-	dir   string
-	port  int
+	token    string
+	instance string
+	dir      string
+	port     int
 
 	mu         sync.Mutex
 	items      []Item
@@ -61,12 +66,16 @@ type App struct {
 	lastClip   string
 	clipOK     bool
 	uploading  map[string]bool
+	changed    chan struct{}
 	fakeClip   bool
 	fakeBuffer string
 }
 
 func main() {
-	app := &App{uploading: map[string]bool{}, fakeClip: os.Getenv("PB_FAKECLIP") == "1"}
+	app := &App{uploading: map[string]bool{}, changed: make(chan struct{}), fakeClip: os.Getenv("PB_FAKECLIP") == "1"}
+	inst := make([]byte, 6)
+	_, _ = rand.Read(inst)
+	app.instance = hex.EncodeToString(inst)
 	var err error
 	app.dir, err = sharedDir()
 	if err != nil {
@@ -98,12 +107,14 @@ func main() {
 		app.clipOK = true
 	}
 	go app.watchClipboard()
+	go app.serveDiscovery()
 
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFS, "web")
 	mux.Handle("/", noCache(http.FileServer(http.FS(static))))
 	mux.HandleFunc("/api/state", app.auth(app.handleState))
 	mux.HandleFunc("/api/text", app.auth(app.handleText))
+	mux.HandleFunc("/api/wait", app.auth(app.handleWait))
 	mux.HandleFunc("/api/upload", app.auth(app.handleUpload))
 	mux.HandleFunc("/api/file", app.auth(app.handleFile))
 	mux.HandleFunc("/api/delete", app.auth(app.handleDelete))
@@ -317,6 +328,79 @@ func (a *App) addItemLocked(text, from string) {
 	if len(a.items) > maxHistory {
 		a.items = a.items[len(a.items)-maxHistory:]
 	}
+	close(a.changed) // wake up everyone waiting in /api/wait
+	a.changed = make(chan struct{})
+}
+
+// handleWait is used by the Android app: it blocks until there are items newer than
+// "since" (or 25 seconds pass). A different "inst" means the PC program restarted,
+// so the app gets the current position without replaying old items.
+func (a *App) handleWait(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	since, err := strconv.ParseInt(q.Get("since"), 10, 64)
+	if err != nil {
+		since = -1
+	}
+	inst := q.Get("inst")
+	timer := time.NewTimer(25 * time.Second)
+	defer timer.Stop()
+	for {
+		a.mu.Lock()
+		last := a.nextID
+		if inst != a.instance || since < 0 || since > last {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"instance": a.instance, "last": last, "items": []Item{}})
+			return
+		}
+		out := []Item{}
+		for _, it := range a.items {
+			if it.ID > since {
+				out = append(out, it)
+			}
+		}
+		ch := a.changed
+		a.mu.Unlock()
+		if len(out) > 0 || last > since {
+			writeJSON(w, map[string]any{"instance": a.instance, "last": last, "items": out})
+			return
+		}
+		select {
+		case <-ch:
+		case <-timer.C:
+			writeJSON(w, map[string]any{"instance": a.instance, "last": last, "items": []Item{}})
+			return
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func tokenHash(token string) string {
+	sum := sha256.Sum256([]byte("pb:" + token))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+// serveDiscovery answers the Android app's Wi-Fi broadcast so it can find the PC
+// again when the PC's address changes. It only answers phones that know the token.
+func (a *App) serveDiscovery() {
+	pc, err := net.ListenPacket("udp4", fmt.Sprintf(":%d", discoveryUDP))
+	if err != nil {
+		return
+	}
+	defer pc.Close()
+	want := "PBDISCOVER:" + tokenHash(a.token)
+	reply := []byte(fmt.Sprintf("PBHERE:%d", a.port))
+	buf := make([]byte, 256)
+	for {
+		n, addr, err := pc.ReadFrom(buf)
+		if err != nil {
+			time.Sleep(time.Second)
+			continue
+		}
+		if strings.TrimSpace(string(buf[:n])) == want {
+			_, _ = pc.WriteTo(reply, addr)
+		}
+	}
 }
 
 // ---------- HTTP ----------
@@ -384,11 +468,12 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	clipOK := a.clipOK
 	a.mu.Unlock()
 	writeJSON(w, map[string]any{
-		"items":   items,
-		"files":   files,
-		"clipOK":  clipOK,
-		"isLocal": isLocal(r),
-		"folder":  a.dir,
+		"items":    items,
+		"files":    files,
+		"clipOK":   clipOK,
+		"isLocal":  isLocal(r),
+		"instance": a.instance,
+		"folder":   a.dir,
 	})
 }
 

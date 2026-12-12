@@ -1,0 +1,60 @@
+name: PhoneBridge Android APK
+
+on:
+  push:
+    branches: ['claude/hopeful-euler-6powh4']
+    paths:
+      - 'phonebridge/android/**'
+      - '.github/workflows/phonebridge-android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: phonebridge-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build APK
+        id: build
+        working-directory: phonebridge/android
+        run: |
+          set -o pipefail
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Save APK (or build log) to the branch
+        if: always()
+        env:
+          OUTCOME: ${{ steps.build.outcome }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          cd phonebridge
+          if [ "$OUTCOME" = "success" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk PhoneBridge.apk
+            git rm -q --ignore-unmatch android-build-log.txt
+            git add PhoneBridge.apk
+          else
+            tail -c 60000 "$RUNNER_TEMP/build.log" > android-build-log.txt || echo "no log" > android-build-log.txt
+            git add android-build-log.txt
+          fi
+          echo "$OUTCOME $(date -u +%Y-%m-%dT%H:%M:%SZ) ${GITHUB_SHA}" > android-build-status.txt
+          git add android-build-status.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "PhoneBridge Android build: $OUTCOME [skip ci]" || exit 0
+          for i in 1 2 3; do
+            git pull --rebase -q origin "$BRANCH" && git push -q origin "HEAD:$BRANCH" && break
+            sleep 5
+          done

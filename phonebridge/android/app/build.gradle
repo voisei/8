@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.phonebridge.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.phonebridge.app"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    signingConfigs {
+        release {
+            // Personal signing key kept in the repo so every build can update the installed app.
+            storeFile file('phonebridge.jks')
+            storePassword 'phonebridge'
+            keyAlias 'phonebridge'
+            keyPassword 'phonebridge'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}

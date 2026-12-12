@@ -157,6 +157,17 @@
     </div>
   </section>
 
+  <!-- Phone only: Android app -->
+  <section class="card" id="appCard" hidden>
+    <h2>📲 안드로이드 앱으로 더 편하게</h2>
+    <p class="hint">앱을 쓰면 PC에서 <b>Ctrl+C</b> 한 글이 휴대폰 클립보드에 <b>자동으로</b> 들어가요. 버튼을 누를 필요가 없어요!</p>
+    <div class="row" style="flex-direction:column">
+      <a class="btn ghost grow" id="apkLink" href="https://github.com/voisei/8/raw/claude/hopeful-euler-6powh4/phonebridge/PhoneBridge.apk">⬇️ 1. 앱 받기</a>
+      <a class="btn grow" id="pairLink" href="#">🔗 2. 앱과 연결하기</a>
+    </div>
+    <p class="hint" style="margin:10px 0 0">앱을 이미 깔았다면 <b>2번</b>만 누르면 돼요.</p>
+  </section>
+
   <!-- Clipboard -->
   <section class="card">
     <h2>📋 클립보드</h2>
@@ -289,6 +300,12 @@
     $('dropText').textContent = isLocal ? '여기에 파일을 끌어다 놓으세요' : '사진, 동영상, 문서 무엇이든 보낼 수 있어요';
     if (window.isSecureContext && navigator.clipboard && navigator.clipboard.readText) $('pasteBtn').hidden = false;
     if (isLocal) loadLinks();
+    if (!isLocal && /Android/i.test(navigator.userAgent)) {
+      const apk = $('apkLink').href;
+      const q = `h=${encodeURIComponent(location.hostname)}&p=${encodeURIComponent(location.port || '80')}&t=${encodeURIComponent(token)}`;
+      $('pairLink').href = `intent://pair?${q}#Intent;scheme=phonebridge;package=com.phonebridge.app;S.browser_fallback_url=${encodeURIComponent(apk)};end`;
+      $('appCard').hidden = false;
+    }
   }
 
   async function loadLinks() {

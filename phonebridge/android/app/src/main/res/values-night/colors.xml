@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#8B85FF</color>
+    <color name="brand_soft">#262650</color>
+    <color name="bg">#12131A</color>
+    <color name="card">#1C1E29</color>
+    <color name="text">#ECEEF6</color>
+    <color name="muted">#9AA0B8</color>
+    <color name="ok">#4ADE80</color>
+    <color name="bad">#F87171</color>
+</resources>
