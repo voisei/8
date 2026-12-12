@@ -24,7 +24,8 @@ public class MainActivity extends Activity {
     private static final int PICK_FILES = 1;
 
     private TextView statusText, pcText, a11yStatus, a11yHelp;
-    private Button a11yBtn, restrictBtn;
+    private Button a11yBtn, restrictBtn, verboseBtn;
+    private TextView logView;
     private Switch autoSwitch;
     private EditText pairInput;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -54,6 +55,18 @@ public class MainActivity extends Activity {
         a11yBtn = findViewById(R.id.a11yBtn);
         restrictBtn = findViewById(R.id.restrictBtn);
         Switch autoSendSwitch = findViewById(R.id.autoSendSwitch);
+        logView = findViewById(R.id.logView);
+        verboseBtn = findViewById(R.id.verboseBtn);
+        verboseBtn.setOnClickListener(v -> {
+            DebugLog.verboseUntil = android.os.SystemClock.elapsedRealtime() + 60_000;
+            DebugLog.add(this, "🔍 진단 모드 시작 (1분 동안 누르는 버튼 글자를 기록해요)");
+            Toast.makeText(this, "이제 다른 앱에서 복사를 눌러 보고 다시 돌아와 주세요", Toast.LENGTH_LONG).show();
+            refresh();
+        });
+        findViewById(R.id.clearLogBtn).setOnClickListener(v -> {
+            DebugLog.clear(this);
+            refresh();
+        });
 
         autoSendSwitch.setChecked(Prefs.autoSend(this));
         autoSendSwitch.setOnCheckedChangeListener((v, on) -> Prefs.setAutoSend(this, on));
@@ -213,6 +226,10 @@ public class MainActivity extends Activity {
     }
 
     private void refresh() {
+        String log = DebugLog.get(this);
+        logView.setText(log.isEmpty() ? "아직 기록이 없어요" : log);
+        long left = (DebugLog.verboseUntil - android.os.SystemClock.elapsedRealtime()) / 1000;
+        verboseBtn.setText(left > 0 ? "🔍 진단 모드 켜짐 (" + left + "초 남음)" : "🔍 진단 모드 1분 켜기");
         boolean a11y = ClipAccessibilityService.isEnabled(this);
         a11yStatus.setText(a11y ? "🟢 켜져 있어요! 폰에서 복사하면 PC로 가요" : "⚪ 아직 꺼져 있어요");
         a11yHelp.setVisibility(a11y ? android.view.View.GONE : android.view.View.VISIBLE);

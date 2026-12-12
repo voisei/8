@@ -170,6 +170,7 @@ public class BridgeService extends Service {
                 ClipboardManager cm = getSystemService(ClipboardManager.class);
                 suppressAutoUntil = android.os.SystemClock.elapsedRealtime() + 2500;
                 cm.setPrimaryClip(ClipData.newPlainText("PhoneBridge", t));
+                DebugLog.add(this, "📥 PC에서 글이 왔어요: 「" + DebugLog.shorten(t, 15) + "」");
                 lastFromPc = t;
                 Toast.makeText(getApplicationContext(), "📋 PC에서 복사한 글이 들어왔어요", Toast.LENGTH_SHORT).show();
             } catch (RuntimeException e) {
@@ -184,6 +185,7 @@ public class BridgeService extends Service {
                 ClipboardManager cm = getSystemService(ClipboardManager.class);
                 suppressAutoUntil = android.os.SystemClock.elapsedRealtime() + 2500;
                 cm.setPrimaryClip(ClipData.newUri(getContentResolver(), "PhoneBridge 이미지", ClipProvider.uriFor(f)));
+                DebugLog.add(this, "📥 PC에서 이미지가 왔어요");
                 Toast.makeText(getApplicationContext(), "🖼️ PC에서 복사한 이미지가 들어왔어요", Toast.LENGTH_SHORT).show();
             } catch (RuntimeException e) {
                 Toast.makeText(getApplicationContext(), "😥 이미지를 클립보드에 넣지 못했어요", Toast.LENGTH_SHORT).show();
@@ -196,6 +198,7 @@ public class BridgeService extends Service {
         status = text;
         if (text.equals(shownText)) return;
         shownText = text;
+        DebugLog.add(this, (ok ? "🟢 " : "🟠 ") + text);
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (!stopped) nm.notify(NOTIF_ID, build(text));
     }

@@ -29,7 +29,10 @@ public class SendClipActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         auto = getIntent().getBooleanExtra(EXTRA_AUTO, false);
-        main.postDelayed(this::close, 2500); // never stay around if focus doesn't come
+        main.postDelayed(() -> {
+            if (!done) DebugLog.add(this, "⚠️ 화면이 앞으로 나오지 못해서 클립보드를 못 읽었어요");
+            close();
+        }, 2500); // never stay around if focus doesn't come
     }
 
     @Override
@@ -61,6 +64,7 @@ public class SendClipActivity extends Activity {
         ClipboardManager cm = a.getSystemService(ClipboardManager.class);
         ClipData cd = cm == null ? null : cm.getPrimaryClip();
         if (cd == null || cd.getItemCount() == 0) {
+            DebugLog.add(app, "📭 클립보드가 비어 있거나 읽기가 막혔어요");
             if (!auto) Toast.makeText(app, "클립보드가 비어 있어요 🙂", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -72,7 +76,9 @@ public class SendClipActivity extends Activity {
         final String text;
         final String key;
         if (isImage) {
+            DebugLog.add(app, "🖼️ 클립보드에 이미지가 있어요 (" + type + ")");
             if (ClipProvider.isOurs(uri)) {
+                DebugLog.add(app, "↩️ PC에서 온 이미지라 다시 안 보내요");
                 if (!auto) Toast.makeText(app, "PC에서 온 이미지라 이미 PC에 있어요 🙂", Toast.LENGTH_SHORT).show();
                 return;
             }
@@ -85,11 +91,18 @@ public class SendClipActivity extends Activity {
                 if (!auto) Toast.makeText(app, "클립보드가 비어 있어요 🙂", Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (auto && text.equals(BridgeService.lastFromPc)) return; // it came from the PC
+            DebugLog.add(app, "📝 클립보드 글: 「" + DebugLog.shorten(text, 15) + "」");
+            if (auto && text.equals(BridgeService.lastFromPc)) { // it came from the PC
+                DebugLog.add(app, "↩️ PC에서 온 글이라 다시 안 보내요");
+                return;
+            }
             key = "t:" + text;
         }
         long now = SystemClock.elapsedRealtime();
-        if (auto && key.equals(lastSentKey) && now - lastSentAt < 60_000) return;
+        if (auto && key.equals(lastSentKey) && now - lastSentAt < 60_000) {
+            DebugLog.add(app, "↩️ 방금 보낸 것과 같아서 건너뛰었어요");
+            return;
+        }
         lastSentKey = key;
         lastSentAt = now;
 
@@ -104,11 +117,14 @@ public class SendClipActivity extends Activity {
                     Api.sendText(app, text);
                     msg = auto ? "💻 PC로 보냈어요" : "✅ PC로 보냈어요! PC에서 Ctrl+V 하세요";
                 }
+                DebugLog.add(app, "✅ PC로 보냈어요");
             } catch (Api.UnsupportedImageException e) {
                 msg = "😥 이 이미지 형식은 PC로 못 보내요";
+                DebugLog.add(app, "❌ 이미지 형식을 PC가 못 읽어요");
             } catch (Exception e) {
                 lastSentKey = ""; // allow retry
                 msg = "😥 PC로 보내지 못했어요. PC 프로그램이 켜져 있나요?";
+                DebugLog.add(app, "❌ 보내기 실패: " + e.getClass().getSimpleName() + " " + DebugLog.shorten(e.getMessage(), 40));
             }
             final String m = msg;
             main.post(() -> Toast.makeText(app, m, Toast.LENGTH_SHORT).show());
