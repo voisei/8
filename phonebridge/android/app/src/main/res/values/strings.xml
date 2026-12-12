@@ -4,4 +4,6 @@
     <string name="share_label">PC로 보내기</string>
     <string name="tile_label">클립보드 → PC</string>
     <string name="channel_name">PC 연결 상태</string>
+    <string name="a11y_label">PhoneBridge 복사 자동 보내기</string>
+    <string name="a11y_desc">폰에서 「복사」 버튼을 누르는 순간을 알아채서, 복사한 글과 이미지를 같은 와이파이의 내 PC(PhoneBridge)로 자동으로 보내요. 누른 버튼의 글자만 확인하고, 화면 내용은 저장하거나 다른 곳으로 보내지 않아요.</string>
 </resources>

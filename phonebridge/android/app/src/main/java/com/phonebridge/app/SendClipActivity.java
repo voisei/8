@@ -4,9 +4,11 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.widget.Toast;
 
 /**
@@ -14,11 +16,20 @@ import android.widget.Toast;
  * so this pops up for a moment, reads it, sends it to the PC and closes.
  */
 public class SendClipActivity extends Activity {
+    static final String EXTRA_AUTO = "auto";
+
+    private static String lastSentKey = "";
+    private static long lastSentAt;
+
     private boolean done;
+    private boolean auto;
+    private final Handler main = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        auto = getIntent().getBooleanExtra(EXTRA_AUTO, false);
+        main.postDelayed(this::close, 2500); // never stay around if focus doesn't come
     }
 
     @Override
@@ -26,36 +37,77 @@ public class SendClipActivity extends Activity {
         super.onWindowFocusChanged(hasFocus);
         if (!hasFocus || done) return;
         done = true;
-        sendClipboard(this);
-        finish();
+        sendClipboard(this, auto);
+        close();
     }
 
-    /** Reads the clipboard (caller must be in front) and sends it to the PC in the background. */
-    static void sendClipboard(Activity a) {
+    @SuppressWarnings("deprecation")
+    private void close() {
+        if (isFinishing()) return;
+        finish();
+        overridePendingTransition(0, 0);
+    }
+
+    /**
+     * Reads the clipboard (caller must be in front) and sends it to the PC in the background.
+     * auto = triggered by the 「복사」 detector: stay quiet and skip things already sent.
+     */
+    static void sendClipboard(Activity a, boolean auto) {
         final Context app = a.getApplicationContext();
         if (!Prefs.isPaired(app)) {
-            Toast.makeText(app, "먼저 PhoneBridge 앱에서 PC를 연결해 주세요", Toast.LENGTH_LONG).show();
+            if (!auto) Toast.makeText(app, "먼저 PhoneBridge 앱에서 PC를 연결해 주세요", Toast.LENGTH_LONG).show();
             return;
         }
-        String text = null;
         ClipboardManager cm = a.getSystemService(ClipboardManager.class);
         ClipData cd = cm == null ? null : cm.getPrimaryClip();
-        if (cd != null && cd.getItemCount() > 0) {
-            CharSequence t = cd.getItemAt(0).coerceToText(a);
-            if (t != null) text = t.toString();
-        }
-        if (text == null || text.trim().isEmpty()) {
-            Toast.makeText(app, "클립보드가 비어 있어요 🙂", Toast.LENGTH_SHORT).show();
+        if (cd == null || cd.getItemCount() == 0) {
+            if (!auto) Toast.makeText(app, "클립보드가 비어 있어요 🙂", Toast.LENGTH_SHORT).show();
             return;
         }
-        final String s = text;
+        ClipData.Item item = cd.getItemAt(0);
+        Uri uri = item.getUri();
+        String type = uri == null ? null : a.getContentResolver().getType(uri);
+        final boolean isImage = uri != null && type != null && type.startsWith("image/");
+
+        final String text;
+        final String key;
+        if (isImage) {
+            if (ClipProvider.isOurs(uri)) {
+                if (!auto) Toast.makeText(app, "PC에서 온 이미지라 이미 PC에 있어요 🙂", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            text = null;
+            key = "u:" + uri;
+        } else {
+            CharSequence t = item.coerceToText(a);
+            text = t == null ? "" : t.toString();
+            if (text.trim().isEmpty()) {
+                if (!auto) Toast.makeText(app, "클립보드가 비어 있어요 🙂", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (auto && text.equals(BridgeService.lastFromPc)) return; // it came from the PC
+            key = "t:" + text;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (auto && key.equals(lastSentKey) && now - lastSentAt < 60_000) return;
+        lastSentKey = key;
+        lastSentAt = now;
+
         final Handler main = new Handler(Looper.getMainLooper());
         new Thread(() -> {
             String msg;
             try {
-                Api.sendText(app, s);
-                msg = "✅ PC로 보냈어요! PC에서 Ctrl+V 하세요";
+                if (isImage) {
+                    Api.sendImage(app, uri);
+                    msg = "🖼️ 이미지를 PC로 보냈어요! PC에서 Ctrl+V";
+                } else {
+                    Api.sendText(app, text);
+                    msg = auto ? "💻 PC로 보냈어요" : "✅ PC로 보냈어요! PC에서 Ctrl+V 하세요";
+                }
+            } catch (Api.UnsupportedImageException e) {
+                msg = "😥 이 이미지 형식은 PC로 못 보내요";
             } catch (Exception e) {
+                lastSentKey = ""; // allow retry
                 msg = "😥 PC로 보내지 못했어요. PC 프로그램이 켜져 있나요?";
             }
             final String m = msg;

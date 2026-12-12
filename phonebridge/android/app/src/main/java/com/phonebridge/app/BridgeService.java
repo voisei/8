@@ -34,6 +34,8 @@ public class BridgeService extends Service {
     static volatile boolean connected;
     static volatile String status = "꺼져 있어요";
     static volatile String lastFromPc = "";
+    /** The 「복사」 detector ignores clipboard changes we make ourselves until this time. */
+    static volatile long suppressAutoUntil;
 
     private volatile boolean stopped;
     private Thread worker;
@@ -114,12 +116,27 @@ public class BridgeService extends Service {
                     instance = inst;
                 } else {
                     JSONArray items = r.getJSONArray("items");
-                    String text = null;
+                    JSONObject newest = null;
                     for (int i = 0; i < items.length(); i++) {
                         JSONObject it = items.getJSONObject(i);
-                        if ("pc".equals(it.optString("from"))) text = it.optString("text", null);
+                        if ("pc".equals(it.optString("from"))) newest = it;
                     }
-                    if (text != null && !text.isEmpty()) applyClipboard(text);
+                    if (newest != null) {
+                        if ("image".equals(newest.optString("kind"))) {
+                            long id = newest.getLong("id");
+                            java.io.File f = ClipProvider.newFile(this, id);
+                            try {
+                                Api.download(this, "/api/clipimg?id=" + id, f);
+                                applyImage(f);
+                            } catch (java.io.IOException e) {
+                                //noinspection ResultOfMethodCallIgnored
+                                f.delete();
+                            }
+                        } else {
+                            String text = newest.optString("text", "");
+                            if (!text.isEmpty()) applyClipboard(text);
+                        }
+                    }
                 }
                 since = last;
                 fails = 0;
@@ -151,11 +168,25 @@ public class BridgeService extends Service {
         main.post(() -> {
             try {
                 ClipboardManager cm = getSystemService(ClipboardManager.class);
+                suppressAutoUntil = android.os.SystemClock.elapsedRealtime() + 2500;
                 cm.setPrimaryClip(ClipData.newPlainText("PhoneBridge", t));
                 lastFromPc = t;
                 Toast.makeText(getApplicationContext(), "📋 PC에서 복사한 글이 들어왔어요", Toast.LENGTH_SHORT).show();
             } catch (RuntimeException e) {
                 Toast.makeText(getApplicationContext(), "😥 글이 너무 길어서 복사하지 못했어요", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void applyImage(java.io.File f) {
+        main.post(() -> {
+            try {
+                ClipboardManager cm = getSystemService(ClipboardManager.class);
+                suppressAutoUntil = android.os.SystemClock.elapsedRealtime() + 2500;
+                cm.setPrimaryClip(ClipData.newUri(getContentResolver(), "PhoneBridge 이미지", ClipProvider.uriFor(f)));
+                Toast.makeText(getApplicationContext(), "🖼️ PC에서 복사한 이미지가 들어왔어요", Toast.LENGTH_SHORT).show();
+            } catch (RuntimeException e) {
+                Toast.makeText(getApplicationContext(), "😥 이미지를 클립보드에 넣지 못했어요", Toast.LENGTH_SHORT).show();
             }
         });
     }

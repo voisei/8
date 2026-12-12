@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -12,6 +13,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
 	"io"
 	"io/fs"
 	"mime"
@@ -27,8 +31,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/atotto/clipboard"
 	qrcode "github.com/skip2/go-qrcode"
+	_ "golang.org/x/image/webp"
 )
 
 //go:embed web
@@ -39,13 +43,19 @@ const (
 	discoveryUDP = 8766
 	maxHistory   = 50
 	maxTextBytes = 1 << 20
+	maxImageSize = 40 << 20
+	maxImages    = 10
 )
 
 type Item struct {
 	ID   int64  `json:"id"`
+	Kind string `json:"kind"` // "text" or "image"
 	Text string `json:"text"`
 	From string `json:"from"` // "pc" or "phone"
 	Time int64  `json:"time"`
+	W    int    `json:"w,omitempty"`
+	H    int    `json:"h,omitempty"`
+	Size int    `json:"size,omitempty"`
 }
 
 type FileInfo struct {
@@ -67,15 +77,19 @@ type App struct {
 	clipOK     bool
 	uploading  map[string]bool
 	changed    chan struct{}
+	images     map[int64][]byte // PNG data of image items
+	ownSeq     uint32           // clipboard sequence right after we wrote to it
 	fakeClip   bool
 	fakeBuffer string
+	fakeImage  []byte
+	fakeSeq    uint32
 }
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--setup-firewall" {
 		os.Exit(setupFirewall())
 	}
-	app := &App{uploading: map[string]bool{}, changed: make(chan struct{}), fakeClip: os.Getenv("PB_FAKECLIP") == "1"}
+	app := &App{uploading: map[string]bool{}, images: map[int64][]byte{}, changed: make(chan struct{}), fakeClip: os.Getenv("PB_FAKECLIP") == "1"}
 	inst := make([]byte, 6)
 	_, _ = rand.Read(inst)
 	app.instance = hex.EncodeToString(inst)
@@ -120,6 +134,11 @@ func main() {
 	mux.HandleFunc("/api/state", app.auth(app.handleState))
 	mux.HandleFunc("/api/text", app.auth(app.handleText))
 	mux.HandleFunc("/api/wait", app.auth(app.handleWait))
+	mux.HandleFunc("/api/clipimage", app.auth(app.handleClipImage))
+	mux.HandleFunc("/api/clipimg", app.auth(app.handleClipImg))
+	if app.fakeClip {
+		mux.HandleFunc("/api/debug/clip", app.auth(app.handleDebugClip))
+	}
 	mux.HandleFunc("/api/upload", app.auth(app.handleUpload))
 	mux.HandleFunc("/api/file", app.auth(app.handleFile))
 	mux.HandleFunc("/api/delete", app.auth(app.handleDelete))
@@ -293,48 +312,149 @@ func (a *App) readClip() (string, error) {
 		defer a.mu.Unlock()
 		return a.fakeBuffer, nil
 	}
-	return clipboard.ReadAll()
+	return sysReadText()
 }
 
 func (a *App) writeClip(s string) error {
 	if a.fakeClip {
 		a.mu.Lock()
-		a.fakeBuffer = s
+		a.fakeBuffer, a.fakeImage = s, nil
+		a.fakeSeq++
 		a.mu.Unlock()
 		return nil
 	}
-	return clipboard.WriteAll(s)
+	return sysWriteText(s)
+}
+
+// clipSeq changes every time anything is copied. 0 means "unknown" (non-Windows).
+func (a *App) clipSeq() uint32 {
+	if a.fakeClip {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.fakeSeq
+	}
+	return sysClipSeq()
+}
+
+func (a *App) readImage() ([]byte, error) {
+	if a.fakeClip {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.fakeImage, nil
+	}
+	return sysReadImage()
+}
+
+func (a *App) writeImage(pngBytes []byte, img image.Image) error {
+	if a.fakeClip {
+		a.mu.Lock()
+		a.fakeImage, a.fakeBuffer = pngBytes, ""
+		a.fakeSeq++
+		a.mu.Unlock()
+		return nil
+	}
+	return sysWriteImage(pngBytes, img)
+}
+
+// markOwnWrite remembers that the current clipboard content was written by us,
+// so the watcher does not send it back as a new copy.
+func (a *App) markOwnWrite() {
+	seq := a.clipSeq()
+	a.mu.Lock()
+	a.ownSeq = seq
+	a.mu.Unlock()
 }
 
 func (a *App) watchClipboard() {
+	lastSeq := a.clipSeq()
 	for {
-		time.Sleep(700 * time.Millisecond)
-		text, err := a.readClip()
+		time.Sleep(600 * time.Millisecond)
+		seq := a.clipSeq()
+		if seq != 0 && seq == lastSeq {
+			continue
+		}
 		a.mu.Lock()
-		if err != nil {
-			// Clipboard is briefly locked by other apps sometimes; only flag if it never worked.
+		own := seq != 0 && seq == a.ownSeq
+		a.mu.Unlock()
+		if own {
+			lastSeq = seq
+			continue
+		}
+		text, err := a.readClip()
+		if err == nil && strings.TrimSpace(text) != "" {
+			lastSeq = seq
+			a.mu.Lock()
+			a.clipOK = true
+			if text != a.lastClip {
+				a.lastClip = text
+				if len(text) <= maxTextBytes {
+					a.addItemLocked(text, "pc")
+				}
+			}
 			a.mu.Unlock()
 			continue
 		}
-		a.clipOK = true
-		if text != a.lastClip {
-			a.lastClip = text
-			if strings.TrimSpace(text) != "" && len(text) <= maxTextBytes {
-				a.addItemLocked(text, "pc")
-			}
+		if err == nil {
+			a.mu.Lock()
+			a.clipOK = true
+			a.mu.Unlock()
 		}
+		if seq == 0 {
+			continue // cannot tell when an image is copied without a sequence number
+		}
+		pngBytes, imgErr := a.readImage()
+		if imgErr != nil {
+			continue // clipboard busy: try again next round (lastSeq not updated)
+		}
+		lastSeq = seq
+		if len(pngBytes) == 0 || len(pngBytes) > maxImageSize {
+			continue
+		}
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(pngBytes))
+		if err != nil {
+			continue
+		}
+		a.mu.Lock()
+		a.lastClip = ""
+		a.addImageLocked(pngBytes, cfg.Width, cfg.Height, "pc")
 		a.mu.Unlock()
 	}
+}
+
+func (a *App) addImageLocked(pngBytes []byte, w, h int, from string) {
+	a.nextID++
+	id := a.nextID
+	a.images[id] = pngBytes
+	a.items = append(a.items, Item{ID: id, Kind: "image", From: from, Time: time.Now().UnixMilli(), W: w, H: h, Size: len(pngBytes)})
+	a.trimLocked()
+}
+
+// trimLocked keeps the history short and only the newest images in memory.
+func (a *App) trimLocked() {
+	if len(a.items) > maxHistory {
+		a.items = a.items[len(a.items)-maxHistory:]
+	}
+	keep := map[int64]bool{}
+	count := 0
+	for i := len(a.items) - 1; i >= 0; i-- {
+		if a.items[i].Kind == "image" && count < maxImages {
+			keep[a.items[i].ID] = true
+			count++
+		}
+	}
+	for id := range a.images {
+		if !keep[id] {
+			delete(a.images, id)
+		}
+	}
+	close(a.changed) // wake up everyone waiting in /api/wait
+	a.changed = make(chan struct{})
 }
 
 func (a *App) addItemLocked(text, from string) {
 	a.nextID++
-	a.items = append(a.items, Item{ID: a.nextID, Text: text, From: from, Time: time.Now().UnixMilli()})
-	if len(a.items) > maxHistory {
-		a.items = a.items[len(a.items)-maxHistory:]
-	}
-	close(a.changed) // wake up everyone waiting in /api/wait
-	a.changed = make(chan struct{})
+	a.items = append(a.items, Item{ID: a.nextID, Kind: "text", Text: text, From: from, Time: time.Now().UnixMilli()})
+	a.trimLocked()
 }
 
 // handleWait is used by the Android app: it blocks until there are items newer than
@@ -378,6 +498,79 @@ func (a *App) handleWait(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// handleClipImage receives an image copied on the phone and puts it on the PC clipboard.
+func (a *App) handleClipImage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, maxImageSize+1))
+	if err != nil || len(data) == 0 || len(data) > maxImageSize {
+		http.Error(w, "image too large or empty", http.StatusRequestEntityTooLarge)
+		return
+	}
+	img, format, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		http.Error(w, "unsupported image", http.StatusUnsupportedMediaType)
+		return
+	}
+	pngBytes := data
+	if format != "png" {
+		if pngBytes, err = encodePNG(img); err != nil {
+			http.Error(w, "cannot convert image", http.StatusInternalServerError)
+			return
+		}
+	}
+	from := "phone"
+	if isLocal(r) {
+		from = "pc"
+	}
+	clipErr := a.writeImage(pngBytes, img)
+	if clipErr == nil {
+		a.markOwnWrite()
+	}
+	b := img.Bounds()
+	a.mu.Lock()
+	a.lastClip = ""
+	a.addImageLocked(pngBytes, b.Dx(), b.Dy(), from)
+	a.mu.Unlock()
+	writeJSON(w, map[string]any{"ok": true, "clipboard": clipErr == nil})
+}
+
+// handleClipImg serves the PNG of an image item.
+func (a *App) handleClipImg(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+	a.mu.Lock()
+	data, ok := a.images[id]
+	a.mu.Unlock()
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	disp := "inline"
+	if r.URL.Query().Get("dl") == "1" {
+		disp = "attachment"
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Content-Disposition", contentDisposition(disp, fmt.Sprintf("clipboard-%d.png", id)))
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Write(data)
+}
+
+// handleDebugClip (test mode only) pretends the user copied something on the PC.
+func (a *App) handleDebugClip(w http.ResponseWriter, r *http.Request) {
+	data, _ := io.ReadAll(io.LimitReader(r.Body, maxImageSize))
+	a.mu.Lock()
+	if r.URL.Query().Get("kind") == "image" {
+		a.fakeImage, a.fakeBuffer = data, ""
+	} else {
+		a.fakeBuffer, a.fakeImage = string(data), nil
+	}
+	a.fakeSeq++
+	a.mu.Unlock()
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 func tokenHash(token string) string {
@@ -503,6 +696,9 @@ func (a *App) handleText(w http.ResponseWriter, r *http.Request) {
 		from = "pc"
 	}
 	err := a.writeClip(body.Text)
+	if err == nil {
+		a.markOwnWrite()
+	}
 	a.mu.Lock()
 	if err == nil {
 		a.lastClip = body.Text // so the watcher does not add it twice
@@ -708,6 +904,7 @@ func (a *App) handleClearHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	a.items = nil
+	a.images = map[int64][]byte{}
 	a.mu.Unlock()
 	writeJSON(w, map[string]any{"ok": true})
 }

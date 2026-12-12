@@ -23,7 +23,8 @@ import java.util.ArrayList;
 public class MainActivity extends Activity {
     private static final int PICK_FILES = 1;
 
-    private TextView statusText, pcText;
+    private TextView statusText, pcText, a11yStatus, a11yHelp;
+    private Button a11yBtn, restrictBtn;
     private Switch autoSwitch;
     private EditText pairInput;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -48,6 +49,32 @@ public class MainActivity extends Activity {
         Button openWebBtn = findViewById(R.id.openWebBtn);
         Button pairBtn = findViewById(R.id.pairBtn);
         Button batteryBtn = findViewById(R.id.batteryBtn);
+        a11yStatus = findViewById(R.id.a11yStatus);
+        a11yHelp = findViewById(R.id.a11yHelp);
+        a11yBtn = findViewById(R.id.a11yBtn);
+        restrictBtn = findViewById(R.id.restrictBtn);
+        Switch autoSendSwitch = findViewById(R.id.autoSendSwitch);
+
+        autoSendSwitch.setChecked(Prefs.autoSend(this));
+        autoSendSwitch.setOnCheckedChangeListener((v, on) -> Prefs.setAutoSend(this, on));
+
+        a11yBtn.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                Toast.makeText(this, "「설치된 앱」 → PhoneBridge → 켜기", Toast.LENGTH_LONG).show();
+            } catch (RuntimeException e) {
+                Toast.makeText(this, "설정을 열 수 없어요", Toast.LENGTH_SHORT).show();
+            }
+        });
+        restrictBtn.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())));
+                Toast.makeText(this, "오른쪽 위 ⋮ → 「제한된 설정 허용」", Toast.LENGTH_LONG).show();
+            } catch (RuntimeException e) {
+                Toast.makeText(this, "설정을 열 수 없어요", Toast.LENGTH_SHORT).show();
+            }
+        });
 
         autoSwitch.setChecked(Prefs.enabled(this));
         autoSwitch.setOnCheckedChangeListener((v, on) -> {
@@ -61,7 +88,7 @@ public class MainActivity extends Activity {
             refresh();
         });
 
-        sendClipBtn.setOnClickListener(v -> SendClipActivity.sendClipboard(this));
+        sendClipBtn.setOnClickListener(v -> SendClipActivity.sendClipboard(this, false));
 
         sendFileBtn.setOnClickListener(v -> {
             if (!requirePaired()) return;
@@ -186,6 +213,11 @@ public class MainActivity extends Activity {
     }
 
     private void refresh() {
+        boolean a11y = ClipAccessibilityService.isEnabled(this);
+        a11yStatus.setText(a11y ? "🟢 켜져 있어요! 폰에서 복사하면 PC로 가요" : "⚪ 아직 꺼져 있어요");
+        a11yHelp.setVisibility(a11y ? android.view.View.GONE : android.view.View.VISIBLE);
+        a11yBtn.setVisibility(a11y ? android.view.View.GONE : android.view.View.VISIBLE);
+        restrictBtn.setVisibility(a11y || Build.VERSION.SDK_INT < 33 ? android.view.View.GONE : android.view.View.VISIBLE);
         if (!Prefs.isPaired(this)) {
             statusText.setText("🔗 아직 PC와 연결 안 됐어요");
             pcText.setText("아래 「PC 연결」을 따라 해 주세요.");

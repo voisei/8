@@ -103,6 +103,93 @@ final class Api {
         finish(con);
     }
 
+    static class UnsupportedImageException extends IOException {
+        UnsupportedImageException() { super("unsupported image"); }
+    }
+
+    static final int MAX_IMAGE_BYTES = 40 * 1024 * 1024;
+
+    private static byte[] readLimited(InputStream in, int limit) throws IOException {
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        byte[] buf = new byte[64 * 1024];
+        int n;
+        while ((n = in.read(buf)) > 0) {
+            bo.write(buf, 0, n);
+            if (bo.size() > limit) throw new IOException("too large");
+        }
+        return bo.toByteArray();
+    }
+
+    /** Photos in formats the PC can't read (e.g. HEIC) are converted on the phone first. */
+    private static byte[] transcode(byte[] data) throws IOException {
+        android.graphics.Bitmap bmp;
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                bmp = android.graphics.ImageDecoder.decodeBitmap(
+                        android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(data)),
+                        (decoder, info, src) -> decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE));
+            } else {
+                bmp = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length);
+            }
+        } catch (Exception e) {
+            throw new UnsupportedImageException();
+        }
+        if (bmp == null) throw new UnsupportedImageException();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        if (bmp.hasAlpha()) bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+        else bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, out);
+        bmp.recycle();
+        return out.toByteArray();
+    }
+
+    /** Puts an image (from the phone clipboard) onto the PC clipboard. */
+    static void sendImage(Context c, Uri uri) throws IOException {
+        String type = c.getContentResolver().getType(uri);
+        byte[] data;
+        try (InputStream in = c.getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IOException("cannot open image");
+            data = readLimited(in, MAX_IMAGE_BYTES);
+        }
+        boolean pcReadable = type != null && (type.equals("image/png") || type.equals("image/jpeg")
+                || type.equals("image/gif") || type.equals("image/webp"));
+        if (!pcReadable) {
+            data = transcode(data);
+            type = "application/octet-stream";
+        }
+        HttpURLConnection con = open(c, "/api/clipimage", 60000);
+        con.setRequestMethod("POST");
+        con.setDoOutput(true);
+        con.setRequestProperty("Content-Type", type);
+        con.setFixedLengthStreamingMode(data.length);
+        try (OutputStream out = con.getOutputStream()) {
+            out.write(data);
+        }
+        if (con.getResponseCode() == 415) {
+            con.disconnect();
+            throw new UnsupportedImageException();
+        }
+        finish(con);
+    }
+
+    /** Downloads a file from the PC (e.g. a copied image) into "out". */
+    static void download(Context c, String pathAndQuery, java.io.File out) throws IOException {
+        HttpURLConnection con = open(c, pathAndQuery, 60000);
+        int code = con.getResponseCode();
+        if (code == 401) throw new AuthException();
+        if (code != 200) {
+            con.disconnect();
+            throw new IOException("HTTP " + code);
+        }
+        try (InputStream in = con.getInputStream();
+             OutputStream fo = new java.io.FileOutputStream(out)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) fo.write(buf, 0, n);
+        } finally {
+            con.disconnect();
+        }
+    }
+
     static String displayName(Context c, Uri uri) {
         String name = null;
         try (Cursor cur = c.getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {

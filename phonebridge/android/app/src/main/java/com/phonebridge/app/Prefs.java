@@ -16,6 +16,11 @@ final class Prefs {
     static int port(Context c) { return sp(c).getInt("port", 8765); }
     static String token(Context c) { return sp(c).getString("token", ""); }
     static boolean enabled(Context c) { return sp(c).getBoolean("enabled", false); }
+    static boolean autoSend(Context c) { return sp(c).getBoolean("autoSend", true); }
+
+    static void setAutoSend(Context c, boolean on) {
+        sp(c).edit().putBoolean("autoSend", on).apply();
+    }
 
     static boolean isPaired(Context c) {
         return !host(c).isEmpty() && !token(c).isEmpty();
