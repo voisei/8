@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#4f46e5">
+<title>PhoneBridge · 폰 ↔ PC</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔗</text></svg>">
+<style>
+  :root {
+    --bg: #f4f5fb; --card: #fff; --text: #1f2333; --muted: #6b7088; --line: #e6e8f2;
+    --brand: #4f46e5; --brand-soft: #eef0ff; --pc: #0e7490; --pc-soft: #e0f5fa;
+    --phone: #b45309; --phone-soft: #fdf1e2; --danger: #dc2626; --ok: #15803d;
+    --radius: 16px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12131a; --card: #1c1e29; --text: #eceef6; --muted: #9aa0b8; --line: #2c2f3f;
+      --brand: #8b85ff; --brand-soft: #262650; --pc: #5ccfe6; --pc-soft: #16323a;
+      --phone: #f5b56b; --phone-soft: #3a2a16;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.5 -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  header {
+    padding: 20px 16px 8px; max-width: 980px; margin: 0 auto;
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  }
+  header h1 { margin: 0; font-size: 22px; }
+  header .sub { color: var(--muted); font-size: 14px; }
+  .status { margin-left: auto; font-size: 13px; padding: 4px 10px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); }
+  .status.on::before { content: "● "; color: var(--ok); }
+  .status.off::before { content: "● "; color: var(--danger); }
+  main { max-width: 980px; margin: 0 auto; padding: 8px 16px 40px; display: grid; gap: 16px; grid-template-columns: 1fr; }
+  @media (min-width: 860px) { main.pc { grid-template-columns: 1fr 1fr; } main.pc #connectCard { grid-column: 1 / -1; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; min-width: 0; }
+  .card h2 { margin: 0 0 4px; font-size: 18px; }
+  .hint { color: var(--muted); font-size: 14px; margin: 0 0 14px; }
+  button, .btn {
+    font: inherit; border: 0; border-radius: 12px; padding: 12px 16px; cursor: pointer;
+    background: var(--brand); color: #fff; font-weight: 600; text-decoration: none;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  button:active, .btn:active { transform: scale(.98); }
+  button.ghost, .btn.ghost { background: var(--brand-soft); color: var(--brand); }
+  button.small, .btn.small { padding: 7px 12px; font-size: 14px; border-radius: 10px; }
+  button.danger { background: transparent; color: var(--danger); }
+  button:disabled { opacity: .5; cursor: default; }
+  textarea {
+    width: 100%; min-height: 96px; resize: vertical; font: inherit; color: var(--text);
+    background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px;
+  }
+  textarea:focus { outline: 2px solid var(--brand); border-color: transparent; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .row > .grow { flex: 1; }
+
+  .latest { border-radius: 14px; padding: 14px; background: var(--pc-soft); margin-bottom: 14px; }
+  .latest .label { font-size: 13px; color: var(--pc); font-weight: 700; margin-bottom: 6px; }
+  .latest .text { white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto; font-size: 15px; }
+  .latest.empty .text { color: var(--muted); }
+
+  .history { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+  .history li { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; gap: 10px; align-items: flex-start; }
+  .history .meta { font-size: 12px; font-weight: 700; white-space: nowrap; padding: 2px 8px; border-radius: 99px; margin-top: 2px; }
+  .history .from-pc { background: var(--pc-soft); color: var(--pc); }
+  .history .from-phone { background: var(--phone-soft); color: var(--phone); }
+  .history .body { flex: 1; min-width: 0; }
+  .history .t { white-space: pre-wrap; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 15px; }
+  .history .time { color: var(--muted); font-size: 12px; }
+  .section-head { display: flex; align-items: center; justify-content: space-between; margin-top: 16px; }
+  .section-head h3 { margin: 0; font-size: 15px; color: var(--muted); }
+
+  .drop {
+    border: 2px dashed var(--line); border-radius: 14px; padding: 18px; text-align: center; color: var(--muted);
+    transition: background .15s, border-color .15s;
+  }
+  .drop.over { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); }
+  .drop .btn { margin-top: 6px; }
+  .progress { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; margin-top: 12px; display: none; }
+  .progress > div { height: 100%; width: 0; background: var(--brand); transition: width .2s; }
+  .progress-label { font-size: 13px; color: var(--muted); margin-top: 6px; display: none; }
+  .files { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+  .files .btn, .files button { flex-shrink: 0; }
+  .files li { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; gap: 10px; align-items: center; }
+  .files .icon { font-size: 22px; }
+  .files .info { flex: 1; min-width: 0; }
+  .files .name { font-weight: 600; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; }
+  @media (max-width: 520px) {
+    main { padding: 6px 10px 32px; }
+    .card { padding: 14px; }
+    .files li, .history li { padding: 9px 10px; gap: 8px; }
+    .files .icon { font-size: 20px; }
+    .files .btn.small, .files button.small { padding: 7px 9px; }
+    .files .size { font-size: 11px; }
+  }
+  .files .size { color: var(--muted); font-size: 12px; }
+  .empty-note { color: var(--muted); font-size: 14px; text-align: center; padding: 10px; }
+
+  .connect { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+  .connect img { width: 220px; height: 220px; border-radius: 12px; background: #fff; padding: 8px; border: 1px solid var(--line); }
+  .connect ol { margin: 0; padding-left: 20px; }
+  .connect ol li { margin-bottom: 6px; }
+  .url { font-family: ui-monospace, Consolas, monospace; font-size: 13px; background: var(--bg); padding: 6px 10px; border-radius: 8px; word-break: break-all; display: inline-block; margin-top: 4px; }
+  select { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .warn { background: #fef3c7; color: #92400e; border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; display: none; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px);
+    background: #1f2333; color: #fff; padding: 12px 18px; border-radius: 12px; font-weight: 600;
+    opacity: 0; pointer-events: none; transition: all .25s; z-index: 10; max-width: calc(100% - 32px);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .lock { max-width: 460px; margin: 80px auto; text-align: center; padding: 24px; }
+  .lock .big { font-size: 56px; }
+</style>
+</head>
+<body>
+
+<div id="locked" class="lock" hidden>
+  <div class="big">🔗</div>
+  <h2>접속 정보가 없어요</h2>
+  <p class="hint">PC에서 PhoneBridge를 켠 다음, PC 화면에 나오는 <b>QR코드를 휴대폰 카메라로 찍어서</b> 들어와 주세요.</p>
+</div>
+
+<div id="app" hidden>
+<header>
+  <div>
+    <h1>🔗 PhoneBridge</h1>
+    <div class="sub" id="whereAmI">폰 ↔ PC 클립보드 & 파일</div>
+  </div>
+  <div class="status off" id="status">연결 중…</div>
+</header>
+
+<main id="main">
+  <!-- PC only: how to connect the phone -->
+  <section class="card" id="connectCard" hidden>
+    <h2>📱 휴대폰 연결하기</h2>
+    <p class="hint">휴대폰과 PC가 <b>같은 와이파이</b>에 연결돼 있어야 해요.</p>
+    <div class="connect">
+      <img id="qr" alt="휴대폰 연결용 QR코드">
+      <div style="flex:1; min-width:240px">
+        <ol>
+          <li>갤럭시 <b>카메라 앱</b>으로 왼쪽 QR코드를 비춰요.</li>
+          <li>화면에 뜨는 링크를 눌러요.</li>
+          <li>열린 페이지에서 <b>⋮ 메뉴 → 홈 화면에 추가</b>를 누르면 다음부터 앱처럼 바로 열 수 있어요.</li>
+        </ol>
+        <div class="hint" style="margin:10px 0 0">휴대폰 주소: <span class="url" id="phoneUrl"></span></div>
+        <div class="hint" id="ipPick" style="margin:8px 0 0" hidden>
+          연결이 안 되면 다른 주소를 골라보세요: <select id="ipSelect"></select>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Clipboard -->
+  <section class="card">
+    <h2>📋 클립보드</h2>
+    <div class="warn" id="clipWarn">PC 클립보드에 접근하지 못하고 있어요. 그래도 아래 기록에서 복사할 수 있어요.</div>
+
+    <div id="phoneClip">
+      <div class="latest empty" id="latest">
+        <div class="label">💻 PC에서 마지막으로 복사한 글</div>
+        <div class="text" id="latestText">아직 없어요. PC에서 Ctrl+C 하면 여기에 바로 나타나요!</div>
+      </div>
+      <button id="copyLatest" style="width:100%" disabled>📋 이 글을 휴대폰에 복사</button>
+
+      <div style="margin-top:18px">
+        <p class="hint" style="margin-bottom:8px">PC로 보낼 글을 아래에 <b>꾹 눌러 붙여넣기</b> 한 다음 보내기를 눌러요. PC에서는 바로 <b>Ctrl+V</b> 하면 돼요.</p>
+        <textarea id="sendText" placeholder="여기에 붙여넣기…"></textarea>
+        <div class="row">
+          <button id="pasteBtn" class="ghost" hidden>📥 붙여넣기</button>
+          <button id="sendBtn" class="grow">💻 PC로 보내기</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="pcClip" hidden>
+      <p class="hint">PC에서 평소처럼 <b>Ctrl+C</b> 하면 휴대폰 화면에 자동으로 떠요. 휴대폰에서 보낸 글은 PC 클립보드에 바로 들어가니까 <b>Ctrl+V</b> 하면 끝이에요! ✨</p>
+    </div>
+
+    <div class="section-head">
+      <h3>최근 기록</h3>
+      <button class="danger small" id="clearHist">기록 지우기</button>
+    </div>
+    <ul class="history" id="history"></ul>
+  </section>
+
+  <!-- Files -->
+  <section class="card">
+    <h2>📁 파일 주고받기</h2>
+    <p class="hint" id="fileHint">여기 올린 파일은 양쪽에서 모두 받을 수 있어요.</p>
+    <div class="drop" id="drop">
+      <div id="dropText">사진, 동영상, 문서 무엇이든 보낼 수 있어요</div>
+      <label class="btn" style="margin-top:10px">
+        ⬆️ 파일 고르기
+        <input type="file" id="fileInput" multiple hidden>
+      </label>
+    </div>
+    <div class="progress" id="progress"><div></div></div>
+    <div class="progress-label" id="progressLabel"></div>
+    <div class="row" id="folderRow" hidden>
+      <button class="ghost small" id="openFolder">📂 받은 파일 폴더 열기</button>
+    </div>
+    <ul class="files" id="files"></ul>
+  </section>
+</main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  let token = params.get('t') || localStorage.getItem('pb_token') || '';
+  if (!token) { $('locked').hidden = false; return; }
+  localStorage.setItem('pb_token', token);
+  $('app').hidden = false;
+
+  let isLocal = null, lastStateJSON = '', latestPcText = '', online = false;
+
+  function toast(msg) {
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+  async function api(path, opts = {}) {
+    opts.headers = Object.assign({ 'X-Token': token }, opts.headers || {});
+    const r = await fetch(path, opts);
+    if (r.status === 401) throw new Error('auth');
+    if (!r.ok) throw new Error(await r.text());
+    return r.json();
+  }
+  const esc = (s) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  function fmtTime(ms) {
+    const d = new Date(ms), now = new Date();
+    const hm = d.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+    return d.toDateString() === now.toDateString() ? hm : d.toLocaleDateString('ko-KR', { month: 'short', day: 'numeric' }) + ' ' + hm;
+  }
+  function fmtSize(n) {
+    if (n < 1024) return n + ' B';
+    const u = ['KB', 'MB', 'GB']; let i = -1;
+    do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+    return n.toFixed(n < 10 ? 1 : 0) + ' ' + u[i];
+  }
+  function fileIcon(name) {
+    const e = name.split('.').pop().toLowerCase();
+    if (['jpg','jpeg','png','gif','webp','heic','bmp'].includes(e)) return '🖼️';
+    if (['mp4','mov','avi','mkv','webm'].includes(e)) return '🎬';
+    if (['mp3','wav','m4a','flac','ogg'].includes(e)) return '🎵';
+    if (['pdf'].includes(e)) return '📕';
+    if (['zip','7z','rar'].includes(e)) return '🗜️';
+    if (['doc','docx','hwp','txt','xls','xlsx','ppt','pptx'].includes(e)) return '📄';
+    if (['apk'].includes(e)) return '🤖';
+    return '📦';
+  }
+
+  // Copy text to this device's clipboard. Works on plain http too (fallback).
+  async function copyText(text) {
+    if (window.isSecureContext && navigator.clipboard) {
+      try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+    document.body.appendChild(ta); ta.focus(); ta.select();
+    ta.setSelectionRange(0, text.length);
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    ta.remove();
+    return ok;
+  }
+
+  function setupMode() {
+    document.body.classList.toggle('is-pc', isLocal);
+    $('main').classList.toggle('pc', isLocal);
+    $('whereAmI').textContent = isLocal ? '💻 PC 화면 · 이 창은 닫아도 괜찮아요' : '📱 휴대폰 화면';
+    $('connectCard').hidden = !isLocal;
+    $('pcClip').hidden = !isLocal;
+    $('phoneClip').hidden = isLocal;
+    $('folderRow').hidden = !isLocal;
+    $('fileHint').textContent = isLocal
+      ? '여기에 파일을 끌어다 놓으면 휴대폰에서 받을 수 있어요. 휴대폰에서 보낸 파일도 여기 나타나요.'
+      : '휴대폰에서 올린 파일은 PC의 "다운로드 › PhoneBridge" 폴더에 저장돼요.';
+    $('dropText').textContent = isLocal ? '여기에 파일을 끌어다 놓으세요' : '사진, 동영상, 문서 무엇이든 보낼 수 있어요';
+    if (window.isSecureContext && navigator.clipboard && navigator.clipboard.readText) $('pasteBtn').hidden = false;
+    if (isLocal) loadLinks();
+  }
+
+  async function loadLinks() {
+    try {
+      const { links } = await api('/api/links');
+      const sel = $('ipSelect');
+      sel.innerHTML = links.map(l => `<option value="${esc(l.ip)}">${esc(l.ip)}</option>`).join('');
+      $('ipPick').hidden = links.length < 2;
+      const show = () => {
+        const l = links.find(x => x.ip === sel.value);
+        if (!l) return;
+        $('qr').src = `/api/qr.png?ip=${encodeURIComponent(l.ip)}&t=${encodeURIComponent(token)}`;
+        $('phoneUrl').textContent = l.url;
+      };
+      sel.onchange = show;
+      if (links.length) show();
+      else $('phoneUrl').textContent = '와이파이에 연결돼 있지 않은 것 같아요 😥';
+    } catch (e) {}
+  }
+
+  function render(s) {
+    $('clipWarn').style.display = s.clipOK ? 'none' : 'block';
+
+    const fromPc = s.items.filter(i => i.from === 'pc');
+    const latest = fromPc[fromPc.length - 1];
+    latestPcText = latest ? latest.text : '';
+    $('latest').classList.toggle('empty', !latest);
+    $('latestText').textContent = latest ? latest.text : '아직 없어요. PC에서 Ctrl+C 하면 여기에 바로 나타나요!';
+    $('copyLatest').disabled = !latest;
+
+    const items = s.items.slice().reverse();
+    $('history').innerHTML = items.length ? items.map(i => `
+      <li>
+        <span class="meta from-${i.from}">${i.from === 'pc' ? '💻 PC' : '📱 폰'}</span>
+        <div class="body"><div class="t">${esc(i.text)}</div><div class="time">${fmtTime(i.time)}</div></div>
+        <button class="ghost small" data-copy="${i.id}">복사</button>
+      </li>`).join('') : '<div class="empty-note">아직 기록이 없어요 🙂</div>';
+    $('history').querySelectorAll('[data-copy]').forEach(b => {
+      b.onclick = async () => {
+        const item = s.items.find(x => String(x.id) === b.dataset.copy);
+        if (item && await copyText(item.text)) toast('📋 복사했어요!'); else toast('복사가 안 됐어요. 글을 꾹 눌러 직접 복사해 주세요');
+      };
+    });
+
+    $('files').innerHTML = s.files.length ? s.files.map(f => `
+      <li>
+        <span class="icon">${fileIcon(f.name)}</span>
+        <div class="info"><div class="name" title="${esc(f.name)}">${esc(f.name)}</div>
+          <div class="size">${fmtSize(f.size)} · ${fmtTime(f.mtime)}</div></div>
+        <a class="btn ghost small" href="/api/file?name=${encodeURIComponent(f.name)}&t=${encodeURIComponent(token)}" download="${esc(f.name)}">⬇️ 받기</a>
+        <button class="danger small" data-del="${esc(f.name)}" title="삭제">🗑️</button>
+      </li>`).join('') : '<div class="empty-note">아직 주고받은 파일이 없어요 📭</div>';
+    $('files').querySelectorAll('[data-del]').forEach(b => {
+      b.onclick = async () => {
+        if (!confirm(`"${b.dataset.del}" 파일을 지울까요?\n(PC에서도 지워져요)`)) return;
+        try { await api('/api/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: b.dataset.del }) }); toast('🗑️ 지웠어요'); refresh(true); }
+        catch (e) { toast('지우지 못했어요 😥'); }
+      };
+    });
+  }
+
+  function setOnline(v) {
+    online = v;
+    const s = $('status');
+    s.className = 'status ' + (v ? 'on' : 'off');
+    s.textContent = v ? (isLocal ? '켜져 있어요' : 'PC와 연결됨') : 'PC와 연결 끊김';
+  }
+
+  async function refresh(force) {
+    try {
+      const s = await api('/api/state');
+      if (isLocal === null) { isLocal = s.isLocal; setupMode(); }
+      setOnline(true);
+      const j = JSON.stringify([s.items, s.files, s.clipOK]);
+      if (force || j !== lastStateJSON) { lastStateJSON = j; render(s); }
+    } catch (e) {
+      if (e.message === 'auth') {
+        localStorage.removeItem('pb_token');
+        $('app').hidden = true; $('locked').hidden = false; clearInterval(timer); return;
+      }
+      setOnline(false);
+    }
+  }
+
+  // Clipboard actions
+  $('copyLatest').onclick = async () => {
+    if (await copyText(latestPcText)) toast('📋 휴대폰에 복사했어요! 원하는 곳에 붙여넣기 하세요');
+    else toast('복사가 안 됐어요. 글을 꾹 눌러 직접 복사해 주세요');
+  };
+  $('pasteBtn').onclick = async () => {
+    try { $('sendText').value = await navigator.clipboard.readText(); } catch (e) { toast('붙여넣기 권한이 없어요. 꾹 눌러서 붙여넣어 주세요'); }
+  };
+  $('sendBtn').onclick = async () => {
+    const text = $('sendText').value;
+    if (!text.trim()) { toast('보낼 글을 먼저 붙여넣어 주세요 🙂'); return; }
+    $('sendBtn').disabled = true;
+    try {
+      const r = await api('/api/text', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+      $('sendText').value = '';
+      toast(r.clipboard ? '✅ 보냈어요! PC에서 Ctrl+V 하세요' : '✅ 보냈어요! (PC 기록에서 복사해 주세요)');
+      refresh(true);
+    } catch (e) { toast('보내지 못했어요. PC 프로그램이 켜져 있나요? 😥'); }
+    $('sendBtn').disabled = false;
+  };
+  $('clearHist').onclick = async () => {
+    if (!confirm('클립보드 기록을 모두 지울까요?')) return;
+    try { await api('/api/clear-history', { method: 'POST' }); refresh(true); } catch (e) {}
+  };
+  $('openFolder').onclick = () => api('/api/open-folder', { method: 'POST' }).catch(() => toast('폴더를 열지 못했어요'));
+
+  // File upload with progress
+  function upload(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const fd = new FormData();
+    files.forEach(f => fd.append('files', f, f.name));
+    const total = files.reduce((a, f) => a + f.size, 0);
+    const bar = $('progress'), label = $('progressLabel');
+    bar.style.display = 'block'; label.style.display = 'block';
+    bar.firstElementChild.style.width = '0%';
+    label.textContent = `${files.length}개 파일 보내는 중… (${fmtSize(total)})`;
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload');
+    xhr.setRequestHeader('X-Token', token);
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      const p = Math.round(e.loaded / e.total * 100);
+      bar.firstElementChild.style.width = p + '%';
+      label.textContent = `${files.length}개 파일 보내는 중… ${p}%`;
+    };
+    const done = (msg) => {
+      toast(msg); label.textContent = msg;
+      setTimeout(() => { bar.style.display = 'none'; label.style.display = 'none'; }, 1500);
+      $('fileInput').value = ''; refresh(true);
+    };
+    xhr.onload = () => done(xhr.status === 200 ? `✅ ${files.length}개 파일을 보냈어요!` : '보내지 못했어요 😥');
+    xhr.onerror = () => done('연결이 끊겨서 보내지 못했어요 😥');
+    xhr.send(fd);
+  }
+  $('fileInput').onchange = (e) => upload(e.target.files);
+  const drop = $('drop');
+  ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', (e) => upload(e.dataTransfer.files));
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => { e.preventDefault(); if (!drop.contains(e.target)) upload(e.dataTransfer.files); });
+
+  refresh(true);
+  const timer = setInterval(() => { if (!document.hidden) refresh(false); }, 1500);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(true); });
+})();
+</script>
+</body>
+</html>
