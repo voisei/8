@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>딸깍 보정</title>
+<meta name="claude:search" content="사진을 한 번의 클릭으로 화사하고 선명하게 보정하는 이미지 편집 도구. 사진을 열고 큰 딸깍 버튼을 누르면 밝기, 색감, 선명도가 자동으로 올라가고, 가운데 선을 끌어 원본과 비교한 뒤 저장한다. 왼쪽에 사진, 오른쪽에 조절 패널이 있는 밝은 작업대 화면. One-click photo enhancer, auto brighten, vibrance and sharpen, before and after slider.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hahmlet:wght@600;800&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* layout: a colour-neutral light table holds the photo on the left, one control rail sits on the right;
+     the lamp-like 딸깍 button is the only loud element on the page */
+  --paper: #f6f3f4;
+  --stage: #e6e2e4;
+  --surface: #ffffff;
+  --ink: #1f1a1d;
+  --muted: #6c6368;
+  --line: #d9d2d6;
+  --accent: #d42863;
+  --on-accent: #ffffff;
+  --lamp: #ffd65c;
+  --lamp-ink: #3a2a00;
+  --font-display: "Hahmlet", "Nanum Myeongjo", "Apple SD Gothic Neo", serif;
+  --font-body: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #1a1618;
+    --stage: #0f0d0e;
+    --surface: #242023;
+    --ink: #f4eef1;
+    --muted: #a89ea4;
+    --line: #3a3338;
+    --accent: #ff729f;
+    --on-accent: #2b0a17;
+    --lamp: #ffd65c;
+    --lamp-ink: #3a2a00;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #1a1618;
+  --stage: #0f0d0e;
+  --surface: #242023;
+  --ink: #f4eef1;
+  --muted: #a89ea4;
+  --line: #3a3338;
+  --accent: #ff729f;
+  --on-accent: #2b0a17;
+  --lamp: #ffd65c;
+  --lamp-ink: #3a2a00;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.5;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+
+claude-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 36px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  --claude-background: var(--paper);
+  --claude-color: var(--ink);
+  --claude-font-family: var(--font-body);
+}
+.brand {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+.tagline { font-size: 14px; color: var(--muted); margin-right: auto; }
+
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  min-height: 440px;
+}
+
+/* ---------- stage ---------- */
+.stage {
+  background: var(--stage);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+.stage.dropping::after {
+  content: "여기에 놓으면 열려요";
+  position: absolute;
+  inset: 12px;
+  border: 2px dashed var(--accent);
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--stage) 82%, transparent);
+  pointer-events: none;
+}
+.frame {
+  --p: 50%;
+  position: relative;
+  width: 300px;
+  height: 200px;
+  border-radius: 4px;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .18), 0 14px 34px rgba(0, 0, 0, .16);
+  touch-action: pan-y;
+  cursor: ew-resize;
+  user-select: none;
+  -webkit-user-select: none;
+  background: var(--surface);
+}
+.frame.off { cursor: default; --p: 100%; }
+.frame canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#before { clip-path: inset(0 calc(100% - var(--p)) 0 0); }
+.divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--p);
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35);
+  pointer-events: none;
+}
+.knob {
+  position: absolute;
+  top: 50%;
+  left: clamp(22px, var(--p), calc(100% - 22px));
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  border-radius: 50%;
+  background: #fff;
+  color: #1f1a1d;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35), 0 4px 10px rgba(0, 0, 0, .3);
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  letter-spacing: 3px;
+  padding-left: 3px;
+  font-weight: 600;
+}
+.frame.off .divider, .frame.off .knob { display: none; }
+.chip {
+  position: absolute;
+  top: 10px;
+  padding: 2px 9px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(20, 16, 18, .68);
+  color: #fff;
+  pointer-events: none;
+  transition: opacity .15s;
+}
+.chip.l { left: 10px; }
+.chip.r { right: 10px; background: var(--lamp); color: var(--lamp-ink); }
+.chip.gone { opacity: 0; }
+.frame.off .chip.r { display: none; }
+
+/* ---------- rail ---------- */
+.rail {
+  background: var(--paper);
+  border-left: 1px solid var(--line);
+  padding: 20px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.file { display: flex; flex-direction: column; gap: 10px; }
+.file-name { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.file-dim { margin: 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.btn {
+  appearance: none;
+  border: 1.5px solid var(--ink);
+  background: transparent;
+  border-radius: 8px;
+  padding: 9px 14px;
+  font-weight: 600;
+  cursor: pointer;
+  width: 100%;
+}
+.btn:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+
+.switch { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 8px 0 2px; }
+.snap {
+  appearance: none;
+  width: 148px;
+  height: 148px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 38px;
+  letter-spacing: -0.03em;
+  cursor: pointer;
+  box-shadow: 0 7px 0 var(--ink);
+  transition: transform .09s ease-out, box-shadow .09s ease-out, background .2s;
+}
+.snap:active { transform: translateY(7px); box-shadow: 0 0 0 var(--ink); }
+.snap[aria-pressed="true"] {
+  background: var(--lamp);
+  color: var(--lamp-ink);
+  border-color: var(--lamp-ink);
+  transform: translateY(5px);
+  box-shadow: 0 2px 0 var(--lamp-ink),
+              0 0 0 11px color-mix(in srgb, var(--lamp) 34%, transparent),
+              0 0 54px 6px color-mix(in srgb, var(--lamp) 55%, transparent);
+}
+.snap[aria-pressed="true"]:active { transform: translateY(7px); }
+.snap.flash { animation: flash .6s ease-out; }
+@keyframes flash {
+  0% { box-shadow: 0 2px 0 var(--lamp-ink), 0 0 0 0 color-mix(in srgb, var(--lamp) 80%, transparent), 0 0 0 0 transparent; }
+}
+.snap-note { margin: 0; text-align: center; font-size: 14px; color: var(--muted); text-wrap: balance; min-height: 3em; }
+
+.tune { display: flex; flex-direction: column; gap: 14px; }
+.tune label { display: flex; justify-content: space-between; font-weight: 500; font-size: 14px; }
+.tune output { font-variant-numeric: tabular-nums; color: var(--muted); }
+.tune input[type="range"] { width: 100%; accent-color: var(--accent); margin: 4px 0 0; }
+.tune.disabled { opacity: .45; }
+
+.out { display: flex; flex-direction: column; gap: 10px; margin-top: auto; }
+.status { margin: 0; font-size: 13px; color: var(--muted); min-height: 1.5em; overflow-wrap: anywhere; }
+.hint { margin: 0; font-size: 13px; color: var(--muted); }
+
+/* ---------- save fallback ---------- */
+.sheet {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 12, 14, .82);
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 20px 16px;
+  z-index: 10;
+}
+.sheet.open { display: flex; }
+.sheet img { max-width: 100%; max-height: 70%; border-radius: 4px; background: #fff; }
+.sheet p { margin: 0; color: #fff; text-align: center; max-width: 34em; text-wrap: balance; }
+.sheet .btn { width: auto; border-color: #fff; color: #fff; }
+
+@media (max-width: 820px) {
+  html, body { height: auto; }
+  body { display: block; }
+  main { display: block; min-height: 0; }
+  .stage { padding: 16px; }
+  .rail { border-left: 0; border-top: 1px solid var(--line); padding: 20px 16px 28px; overflow: visible; }
+  .tagline { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .snap, .chip { transition: none; }
+  .snap.flash { animation: none; }
+}
+</style>
+</head>
+<body>
+
+<claude-header>
+  <span class="brand">딸깍 보정</span>
+  <span class="tagline">한 번 누르면 화사하고 선명하게</span>
+</claude-header>
+
+<main>
+  <section class="stage" id="stage" aria-label="사진">
+    <div class="frame" id="frame">
+      <canvas id="after"></canvas>
+      <canvas id="before"></canvas>
+      <div class="divider"></div>
+      <div class="knob" id="knob" role="slider" tabindex="0" aria-label="원본과 보정 비교" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">‹›</div>
+      <span class="chip l" id="chipBefore">원본</span>
+      <span class="chip r" id="chipAfter">보정</span>
+    </div>
+  </section>
+
+  <aside class="rail" aria-label="조절">
+    <div class="file">
+      <div>
+        <p class="file-name" id="fileName">예시 사진</p>
+        <p class="file-dim" id="fileDim"></p>
+      </div>
+      <button class="btn" id="openBtn" type="button">사진 열기</button>
+      <input type="file" id="fileInput" accept="image/*" hidden>
+    </div>
+
+    <div class="switch">
+      <button class="snap" id="snap" type="button" aria-pressed="false" aria-describedby="snapNote">딸깍</button>
+      <p class="snap-note" id="snapNote" aria-live="polite"></p>
+    </div>
+
+    <div class="tune" id="tune">
+      <div>
+        <label for="glow">화사함 <output id="glowOut" for="glow">60</output></label>
+        <input type="range" id="glow" min="0" max="100" step="1" value="60">
+      </div>
+      <div>
+        <label for="sharp">선명함 <output id="sharpOut" for="sharp">50</output></label>
+        <input type="range" id="sharp" min="0" max="100" step="1" value="50">
+      </div>
+    </div>
+
+    <div class="out">
+      <button class="btn primary" id="saveBtn" type="button">보정한 사진 저장</button>
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+      <p class="hint">사진을 끌어다 놓거나 붙여넣어도 열려요. 사진은 이 기기 안에서만 처리되고 어디로도 전송되지 않아요.</p>
+    </div>
+  </aside>
+</main>
+
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="사진 저장">
+  <img id="sheetImg" alt="보정한 사진">
+  <p>여기서는 파일로 바로 저장할 수 없어요. 사진을 길게 누르거나 마우스 오른쪽 버튼으로 눌러 저장하세요.</p>
+  <button class="btn" id="sheetClose" type="button">닫기</button>
+</div>
+
+<script>
+'use strict';
+
+/* ================= image processing ================= */
+
+const MAX_PREVIEW = 1400;        // long side of the on-screen working copy
+const MAX_PIXELS = 12000000;     // saved files larger than this are scaled down
+
+/* Luminance histogram of the original: black point, white point, median. */
+function analyse(d) {
+  const hist = new Uint32Array(256);
+  let n = 0, alpha = false;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3];
+    if (a < 255) alpha = true;
+    if (a < 8) continue;
+    hist[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
+    n++;
+  }
+  const at = q => {
+    const target = n * q;
+    let acc = 0;
+    for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= target) return v; }
+    return 255;
+  };
+  return { lo: at(0.005), median: at(0.5), hi: at(0.995), alpha };
+}
+
+/* Tone curve: stretch levels, lift midtones toward a bright target, add a gentle S-curve. */
+function buildLUT(stats, B) {
+  const bp = Math.min(stats.lo, 48) * 0.7 * B;
+  const wp = 255 - Math.min(255 - stats.hi, 80) * 0.9 * B;
+  const span = Math.max(1, wp - bp);
+  const m = Math.min(0.98, Math.max(0.02, (stats.median - bp) / span));
+  let auto = Math.log(0.56) / Math.log(m);          // gamma that would put the median at 56 %
+  auto = Math.min(1, Math.max(0.62, auto));         // never darken, never over-lift
+  const gamma = 1 + (auto * 0.94 - 1) * B;
+  const lut = new Uint8ClampedArray(256);
+  for (let i = 0; i < 256; i++) {
+    let x = Math.min(1, Math.max(0, (i - bp) / span));
+    x = Math.pow(x, gamma);
+    x += (x * x * (3 - 2 * x) - x) * 0.2 * B;
+    lut[i] = x * 255;
+  }
+  return lut;
+}
+
+function boxH(src, dst, w, h, r) {
+  const inv = 1 / (2 * r + 1);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let sum = src[row] * (r + 1);
+    for (let x = 1; x <= r; x++) sum += src[row + (x < w ? x : w - 1)];
+    for (let x = 0; x < w; x++) {
+      dst[row + x] = sum * inv + 0.5;
+      const add = x + r + 1 < w ? x + r + 1 : w - 1;
+      const sub = x - r > 0 ? x - r : 0;
+      sum += src[row + add] - src[row + sub];
+    }
+  }
+}
+function boxV(src, dst, w, h, r) {
+  const inv = 1 / (2 * r + 1);
+  const col = new Int32Array(w);
+  for (let x = 0; x < w; x++) col[x] = src[x] * (r + 1);
+  for (let y = 1; y <= r; y++) {
+    const row = (y < h ? y : h - 1) * w;
+    for (let x = 0; x < w; x++) col[x] += src[row + x];
+  }
+  for (let y = 0; y < h; y++) {
+    const o = y * w;
+    for (let x = 0; x < w; x++) dst[o + x] = col[x] * inv + 0.5;
+    const a = (y + r + 1 < h ? y + r + 1 : h - 1) * w;
+    const s = (y - r > 0 ? y - r : 0) * w;
+    for (let x = 0; x < w; x++) col[x] += src[a + x] - src[s + x];
+  }
+}
+/* Two box passes each way: close to a Gaussian, cost independent of radius. */
+function blur(src, tmp, dst, w, h, r) {
+  boxH(src, tmp, w, h, r); boxV(tmp, dst, w, h, r);
+  boxH(dst, tmp, w, h, r); boxV(tmp, dst, w, h, r);
+}
+
+/* Works in place on RGBA pixels. B = 화사함 0..1, S = 선명함 0..1. */
+function enhance(d, w, h, stats, B, S) {
+  const n = w * h;
+
+  if (B > 0) {
+    const lut = buildLUT(stats, B);
+    const V = 0.5 * B;
+    for (let i = 0; i < n * 4; i += 4) {
+      let r = lut[d[i]], g = lut[d[i + 1]], b = lut[d[i + 2]];
+      const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      if (mx > mn) {
+        // vibrance: muted colours gain the most, skin-like hues gain less
+        let k = V * (1 - (mx - mn) / mx);
+        if (r > g && g > b) k *= 0.6;
+        k += 1;
+        const l = 0.299 * r + 0.587 * g + 0.114 * b;
+        r = l + (r - l) * k; g = l + (g - l) * k; b = l + (b - l) * k;
+      }
+      d[i] = r; d[i + 1] = g; d[i + 2] = b;
+    }
+  }
+
+  if (S > 0) {
+    const long = Math.max(w, h);
+    const Y = new Uint16Array(n), tmp = new Uint16Array(n), bl = new Uint16Array(n);
+    for (let i = 0, j = 0; j < n; i += 4, j++) {
+      Y[j] = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) * 64;
+    }
+    // fine detail: small-radius unsharp mask with a soft threshold so noise is left alone
+    const fine = new Int8Array(n);
+    const a1 = 1.5 * S;
+    blur(Y, tmp, bl, w, h, Math.max(1, Math.round(long / 1400)));
+    for (let j = 0; j < n; j++) {
+      let v = (Y[j] - bl[j]) / 64;
+      v = v > 1 ? v - 1 : v < -1 ? v + 1 : 0;
+      v *= a1 * 3;
+      fine[j] = v > 127 ? 127 : v < -127 ? -127 : v;
+    }
+    // local contrast: wide-radius mask at low strength
+    const a2 = 0.4 * S;
+    blur(Y, tmp, bl, w, h, Math.max(3, Math.round(long / 60)));
+    for (let i = 0, j = 0; j < n; i += 4, j++) {
+      let v = fine[j] / 3 + a2 * (Y[j] - bl[j]) / 64;
+      v = v > 50 ? 50 : v < -50 ? -50 : v;
+      d[i] += v; d[i + 1] += v; d[i + 2] += v;
+    }
+  }
+}
+
+/* ================= page state ================= */
+
+const $ = id => document.getElementById(id);
+const stage = $('stage'), frame = $('frame'), knob = $('knob');
+const beforeC = $('before'), afterC = $('after');
+const snap = $('snap'), snapNote = $('snapNote'), tune = $('tune');
+const glowIn = $('glow'), sharpIn = $('sharp');
+const narrow = matchMedia('(max-width: 820px)');
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+const state = {
+  src: null, url: null, name: '예시 사진', type: 'image/jpeg', sample: true,
+  w: 0, h: 0, pw: 0, ph: 0,
+  stats: null, bloom: null,
+  applied: false, p: 1, busy: false
+};
+
+function setStatus(text) { $('status').textContent = text; }
+
+/* A very soft copy of the photo, screened back over it for the bright, airy look. */
+function makeBloom(source, w, h) {
+  let cur = source, cw = w, ch = h;
+  while (Math.max(cw, ch) > 96) {
+    const nw = Math.max(1, Math.round(cw / 2)), nh = Math.max(1, Math.round(ch / 2));
+    const c = document.createElement('canvas');
+    c.width = nw; c.height = nh;
+    const x = c.getContext('2d');
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(cur, 0, 0, cw, ch, 0, 0, nw, nh);
+    cur = c; cw = nw; ch = nh;
+  }
+  const mid = document.createElement('canvas');
+  mid.width = cw * 4; mid.height = ch * 4;
+  const mx = mid.getContext('2d');
+  mx.imageSmoothingQuality = 'high';
+  mx.drawImage(cur, 0, 0, mid.width, mid.height);
+  return mid;
+}
+
+/* Draws the enhanced photo into ctx at w x h. */
+function renderEnhanced(ctx, source, w, h) {
+  const B = glowIn.value / 100, S = sharpIn.value / 100;
+  ctx.globalCompositeOperation = 'copy';
+  ctx.globalAlpha = 1;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, w, h);
+  if (B > 0) {
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = 0.2 * B;
+    ctx.drawImage(state.bloom, 0, 0, w, h);
+    if (state.stats.alpha) {            // keep transparent areas transparent
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.globalAlpha = 1;
+      ctx.drawImage(source, 0, 0, w, h);
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  const img = ctx.getImageData(0, 0, w, h);
+  enhance(img.data, w, h, state.stats, B, S);
+  ctx.putImageData(img, 0, 0);
+}
+
+let afterCtx = null, pending = 0;
+function renderPreview() {
+  if (!state.applied) return;
+  renderEnhanced(afterCtx, beforeC, state.pw, state.ph);
+}
+function schedulePreview() {
+  if (pending) return;
+  pending = requestAnimationFrame(() => { pending = 0; renderPreview(); });
+}
+
+function setP(p) {
+  state.p = Math.min(1, Math.max(0, p));
+  frame.style.setProperty('--p', (state.p * 100).toFixed(2) + '%');
+  knob.setAttribute('aria-valuenow', Math.round(state.p * 100));
+  $('chipBefore').classList.toggle('gone', state.applied && state.p < 0.1);
+  $('chipAfter').classList.toggle('gone', state.p > 0.9);
+}
+
+function reflect() {
+  frame.classList.toggle('off', !state.applied);
+  snap.setAttribute('aria-pressed', String(state.applied));
+  snapNote.textContent = state.applied
+    ? '켜짐. 사진 위의 선을 끌어 원본과 비교해 보세요. 다시 누르면 원본으로 돌아가요.'
+    : '한 번 누르면 화사하고 선명해져요.';
+  tune.classList.toggle('disabled', !state.applied);
+  glowIn.disabled = sharpIn.disabled = !state.applied;
+  $('saveBtn').disabled = !state.applied || state.busy;
+  $('glowOut').textContent = glowIn.value;
+  $('sharpOut').textContent = sharpIn.value;
+}
+
+function fit() {
+  if (!state.pw) return;
+  const pad = narrow.matches ? 32 : 48;
+  const availW = Math.max(120, stage.clientWidth - pad);
+  const availH = narrow.matches
+    ? Math.max(240, Math.min(560, window.innerHeight * 0.6))
+    : Math.max(160, stage.clientHeight - pad);
+  const s = Math.min(availW / state.pw, availH / state.ph, 2);
+  frame.style.width = Math.max(1, Math.floor(state.pw * s)) + 'px';
+  frame.style.height = Math.max(1, Math.floor(state.ph * s)) + 'px';
+}
+
+function setSource(src, w, h, name, type, sample) {
+  if (state.url) URL.revokeObjectURL(state.url);
+  Object.assign(state, { src, w, h, name, type, sample, url: null });
+  const k = Math.min(1, MAX_PREVIEW / Math.max(w, h));
+  state.pw = Math.max(1, Math.round(w * k));
+  state.ph = Math.max(1, Math.round(h * k));
+  beforeC.width = afterC.width = state.pw;
+  beforeC.height = afterC.height = state.ph;
+  const bx = beforeC.getContext('2d', { willReadFrequently: true });
+  bx.imageSmoothingQuality = 'high';
+  bx.drawImage(src, 0, 0, state.pw, state.ph);
+  state.stats = analyse(bx.getImageData(0, 0, state.pw, state.ph).data);
+  state.bloom = makeBloom(beforeC, state.pw, state.ph);
+  afterCtx = afterC.getContext('2d', { willReadFrequently: true });
+
+  $('fileName').textContent = name;
+  $('fileDim').textContent = w.toLocaleString('ko-KR') + ' × ' + h.toLocaleString('ko-KR') + ' 픽셀';
+  state.applied = sample;
+  reflect();
+  fit();
+  setP(sample ? 0.5 : 1);
+  renderPreview();
+}
+
+async function openFile(file) {
+  if (!file) return;
+  if (!file.type.startsWith('image/')) {
+    setStatus('사진 파일만 열 수 있어요. JPG, PNG, WebP 파일을 골라 주세요.');
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.src = url;
+  try {
+    await img.decode();
+  } catch (e) {
+    URL.revokeObjectURL(url);
+    setStatus('이 사진은 열 수 없어요. JPG나 PNG로 바꿔서 다시 열어 주세요.');
+    return;
+  }
+  setSource(img, img.naturalWidth, img.naturalHeight, file.name || '붙여넣은 사진.png', file.type, false);
+  state.url = url;
+  setStatus('딸깍 버튼을 눌러 보세요.');
+}
+
+/* ---------- the one click ---------- */
+let sweep = 0;
+function turnOn() {
+  state.applied = true;
+  reflect();
+  renderPreview();
+  cancelAnimationFrame(sweep);
+  setStatus('');
+  if (calm.matches) { setP(0); return; }
+  snap.classList.remove('flash'); void snap.offsetWidth; snap.classList.add('flash');
+  const t0 = performance.now(), dur = 750;
+  const step = now => {
+    const t = Math.min(1, (now - t0) / dur);
+    setP(1 - (1 - Math.pow(1 - t, 3)));
+    if (t < 1) sweep = requestAnimationFrame(step);
+  };
+  setP(1);
+  sweep = requestAnimationFrame(step);
+}
+function turnOff() {
+  cancelAnimationFrame(sweep);
+  state.applied = false;
+  reflect();
+  setP(1);
+}
+snap.addEventListener('click', () => (state.applied ? turnOff() : turnOn()));
+
+/* ---------- compare divider ---------- */
+function pFromEvent(e) {
+  const r = frame.getBoundingClientRect();
+  return (e.clientX - r.left) / r.width;
+}
+frame.addEventListener('pointerdown', e => {
+  if (!state.applied) return;
+  cancelAnimationFrame(sweep);
+  frame.setPointerCapture(e.pointerId);
+  setP(pFromEvent(e));
+});
+frame.addEventListener('pointermove', e => {
+  if (state.applied && frame.hasPointerCapture(e.pointerId)) setP(pFromEvent(e));
+});
+knob.addEventListener('keydown', e => {
+  if (!state.applied) return;
+  const d = { ArrowLeft: -0.05, ArrowRight: 0.05, Home: -1, End: 1 }[e.key];
+  if (d === undefined) return;
+  e.preventDefault();
+  cancelAnimationFrame(sweep);
+  setP(state.p + d);
+});
+
+/* ---------- sliders ---------- */
+for (const el of [glowIn, sharpIn]) {
+  el.addEventListener('input', () => { reflect(); schedulePreview(); });
+}
+
+/* ---------- opening photos ---------- */
+$('openBtn').addEventListener('click', () => $('fileInput').click());
+$('fileInput').addEventListener('change', e => { openFile(e.target.files[0]); e.target.value = ''; });
+let dragDepth = 0;
+addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; stage.classList.add('dropping'); });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; stage.classList.remove('dropping'); } });
+addEventListener('drop', e => {
+  e.preventDefault();
+  dragDepth = 0;
+  stage.classList.remove('dropping');
+  const f = [...(e.dataTransfer?.files || [])].find(f => f.type.startsWith('image/')) || e.dataTransfer?.files?.[0];
+  openFile(f);
+});
+addEventListener('paste', e => {
+  const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/'));
+  if (f) openFile(f);
+});
+
+/* ---------- saving ---------- */
+const standalone = !window.claude?.use;
+const downloadsReady = standalone
+  ? Promise.resolve(null)
+  : Promise.resolve(window.claude.use('downloads')).catch(() => null);
+
+function showSheet(blob) {
+  const img = $('sheetImg');
+  if (img.src) URL.revokeObjectURL(img.src);
+  img.src = URL.createObjectURL(blob);
+  $('sheet').classList.add('open');
+  $('sheetClose').focus();
+}
+$('sheetClose').addEventListener('click', () => { $('sheet').classList.remove('open'); $('saveBtn').focus(); });
+
+async function deliver(blob, filename, note) {
+  if (standalone) {                      // opened as a plain file, outside Claude
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    setStatus('저장했어요: ' + filename + note);
+    return;
+  }
+  const downloads = await Promise.race([downloadsReady, new Promise(r => setTimeout(() => r(null), 5000))]);
+  if (!downloads) { showSheet(blob); setStatus(''); return; }
+  try {
+    await downloads.save({ filename, data: blob });
+    setStatus('저장했어요: ' + filename + note);
+  } catch (err) {
+    if (err?.code === 'declined') setStatus('저장을 취소했어요.');
+    else if (err?.code === 'rate_limited') setStatus('저장 창이 이미 열려 있어요. 잠시 뒤에 다시 눌러 주세요.');
+    else if (err?.code === 'host_unavailable') setStatus('이 앱에서는 파일을 저장할 수 없어요. 브라우저나 컴퓨터에서 열어 저장해 주세요.');
+    else { showSheet(blob); setStatus(''); }
+  }
+}
+
+$('saveBtn').addEventListener('click', async () => {
+  if (!state.applied || state.busy) return;
+  state.busy = true;
+  reflect();
+  setStatus('저장할 사진을 만드는 중…');
+  await new Promise(r => setTimeout(r, 40));
+  try {
+    let w = state.w, h = state.h, note = '';
+    if (w * h > MAX_PIXELS) {
+      const k = Math.sqrt(MAX_PIXELS / (w * h));
+      w = Math.round(w * k); h = Math.round(h * k);
+      note = ' (큰 사진이라 ' + w + ' × ' + h + ' 픽셀로 줄였어요)';
+    }
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    renderEnhanced(c.getContext('2d', { willReadFrequently: true }), state.src, w, h);
+    const png = state.stats.alpha || state.type === 'image/png';
+    const blob = await new Promise(r => c.toBlob(r, png ? 'image/png' : 'image/jpeg', 0.95));
+    c.width = c.height = 0;
+    if (!blob) throw new Error('empty');
+    const base = (state.sample ? '예시 사진' : state.name).replace(/\.[^.\\/]+$/, '') || '사진';
+    await deliver(blob, base + '_화사' + (png ? '.png' : '.jpg'), note);
+  } catch (e) {
+    setStatus('사진을 만들지 못했어요. 사진이 너무 크면 조금 줄인 뒤 다시 시도해 주세요.');
+  }
+  state.busy = false;
+  reflect();
+});
+
+/* ================= example photo ================= */
+/* Drawn here so the page opens with something to compare; deliberately dim, flat and soft. */
+function drawSample() {
+  const W = 1200, H = 800;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  let seed = 20260101;
+  const rnd = () => {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  let g = x.createLinearGradient(0, 0, 0, H * 0.6);
+  g.addColorStop(0, '#6fa9e3'); g.addColorStop(1, '#f7dcc6');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+
+  g = x.createRadialGradient(880, 200, 0, 880, 200, 300);
+  g.addColorStop(0, 'rgba(255,246,220,1)'); g.addColorStop(0.18, 'rgba(255,240,200,.85)'); g.addColorStop(1, 'rgba(255,240,200,0)');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+
+  x.fillStyle = 'rgba(255,255,255,.55)';
+  for (const [cx, cy, s] of [[230, 150, 1], [520, 90, 0.7], [1040, 330, 0.8]]) {
+    for (let i = 0; i < 7; i++) {
+      x.beginPath();
+      x.ellipse(cx + (rnd() - 0.5) * 190 * s, cy + (rnd() - 0.5) * 34 * s, (50 + rnd() * 60) * s, (18 + rnd() * 16) * s, 0, 0, 7);
+      x.fill();
+    }
+  }
+
+  const ridge = (base, amp, f, ph, col) => {
+    x.fillStyle = col;
+    x.beginPath(); x.moveTo(0, H);
+    for (let px = 0; px <= W; px += 8) {
+      x.lineTo(px, base - amp * (Math.sin(px * f + ph) * 0.6 + Math.sin(px * f * 2.3 + ph * 1.7) * 0.4));
+    }
+    x.lineTo(W, H); x.fill();
+  };
+  ridge(400, 46, 0.0042, 0.6, '#8fb0c6');
+  ridge(440, 34, 0.006, 2.1, '#79a596');
+  ridge(478, 22, 0.0085, 4.0, '#679f63');
+
+  g = x.createLinearGradient(0, 470, 0, H);
+  g.addColorStop(0, '#6fae55'); g.addColorStop(1, '#2f6f34');
+  x.fillStyle = g; x.fillRect(0, 486, W, H - 486);
+
+  for (let i = 0; i < 5200; i++) {
+    const t = Math.pow(rnd(), 1.6), y = 488 + t * (H - 470), px = rnd() * W, len = 5 + t * 46;
+    x.strokeStyle = 'hsl(' + (96 + rnd() * 34) + ' ' + (38 + rnd() * 30) + '% ' + (26 + rnd() * 30) + '%)';
+    x.lineWidth = 0.7 + t * 1.8;
+    x.beginPath(); x.moveTo(px, y); x.quadraticCurveTo(px + (rnd() - 0.5) * 8, y - len * 0.6, px + (rnd() - 0.5) * 20, y - len);
+    x.stroke();
+  }
+
+  const colours = ['#ff5f8f', '#ffd23f', '#ffffff', '#ff8a5c', '#c77dff', '#ff7ab8'];
+  const blooms = [];
+  for (let i = 0; i < 560; i++) {
+    const t = Math.pow(rnd(), 1.5);
+    blooms.push({ x: rnd() * W, y: 492 + t * (H - 500), t, col: colours[(rnd() * colours.length) | 0], rot: rnd() * 6.3 });
+  }
+  blooms.sort((a, b) => a.y - b.y);
+  for (const f of blooms) {
+    const r = 1.6 + f.t * f.t * 15;
+    x.fillStyle = f.col;
+    if (r < 4) { x.beginPath(); x.arc(f.x, f.y, r, 0, 7); x.fill(); continue; }
+    for (let p = 0; p < 5; p++) {
+      const a = f.rot + p * 1.2566;
+      x.beginPath(); x.ellipse(f.x + Math.cos(a) * r * 0.62, f.y + Math.sin(a) * r * 0.62, r * 0.58, r * 0.4, a, 0, 7); x.fill();
+    }
+    x.fillStyle = f.col === '#ffd23f' ? '#b5651d' : '#ffc93c';
+    x.beginPath(); x.arc(f.x, f.y, r * 0.3, 0, 7); x.fill();
+  }
+
+  // soften, then drain colour, contrast and light
+  const half = document.createElement('canvas');
+  half.width = W * 0.56; half.height = H * 0.56;
+  half.getContext('2d').drawImage(c, 0, 0, half.width, half.height);
+  x.drawImage(half, 0, 0, W, H);
+  const img = x.getImageData(0, 0, W, H), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    for (let k = 0; k < 3; k++) {
+      const v = l + (d[i + k] - l) * 0.55;
+      d[i + k] = 128 + (v - 128) * 0.68 - 26 + (rnd() - 0.5) * 3;
+    }
+    d[i + 2] += 5;
+  }
+  x.putImageData(img, 0, 0);
+  return c;
+}
+
+/* ================= start ================= */
+function start(saved) {
+  if (saved && Number.isFinite(saved.b)) glowIn.value = saved.b;
+  if (saved && Number.isFinite(saved.s)) sharpIn.value = saved.s;
+  const sample = drawSample();
+  setSource(sample, sample.width, sample.height, '예시 사진', 'image/jpeg', true);
+  new ResizeObserver(fit).observe(stage);
+  addEventListener('resize', fit);
+}
+window.claude?.hot?.snapshot?.(() => ({ b: +glowIn.value, s: +sharpIn.value }));
+if (window.claude?.hot?.ready) window.claude.hot.ready(start);
+else start(window.claude?.hot?.data ?? {});
+</script>
+</body>
+</html>
