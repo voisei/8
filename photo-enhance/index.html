@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>딸깍 보정</title>
-<meta name="claude:search" content="사진을 한 번의 클릭으로 화사하고 선명하게 보정하는 이미지 편집 도구. 사진을 열고 큰 딸깍 버튼을 누르면 밝기, 색감, 선명도가 자동으로 올라가고, 가운데 선을 끌어 원본과 비교한 뒤 저장한다. 왼쪽에 사진, 오른쪽에 조절 패널이 있는 밝은 작업대 화면. One-click photo enhancer, auto brighten, vibrance and sharpen, before and after slider.">
+<meta name="claude:search" content="사진을 한 번의 클릭으로 화사하고 선명하게 보정하는 이미지 편집 도구. 사진을 열고 큰 딸깍 버튼을 누르면 밝기, 색감, 선명도가 자동으로 올라가고 일러스트에 쓰는 글로우(발광) 효과가 더해지며, 가운데 선을 끌어 원본과 비교한 뒤 저장한다. 왼쪽에 사진, 오른쪽에 조절 패널이 있는 밝은 작업대 화면. One-click photo enhancer, auto brighten, vibrance, sharpen and soft glow, before and after slider.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hahmlet:wght@600;800&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
@@ -291,7 +291,7 @@ main {
 
 <claude-header>
   <span class="brand">딸깍 보정</span>
-  <span class="tagline">한 번 누르면 화사하고 선명하게</span>
+  <span class="tagline">한 번 누르면 화사하고 선명하게, 글로우까지</span>
 </claude-header>
 
 <main>
@@ -329,6 +329,10 @@ main {
       <div>
         <label for="sharp">선명함 <output id="sharpOut" for="sharp">50</output></label>
         <input type="range" id="sharp" min="0" max="100" step="1" value="50">
+      </div>
+      <div>
+        <label for="halo">글로우 <output id="haloOut" for="halo">50</output></label>
+        <input type="range" id="halo" min="0" max="100" step="1" value="50">
       </div>
     </div>
 
@@ -479,13 +483,43 @@ function enhance(d, w, h, stats, B, S) {
   }
 }
 
+/* Glow, the way illustrators build it by hand: copy the picture, crush it with levels so only
+   the bright parts survive, blur it, and screen it back on top. Built small because it ends up blurred. */
+const GLOW_BLACK = 150;          // levels black point of the copy
+function makeGlowLayer(source, w, h) {
+  let cur = source, cw = w, ch = h;
+  do {
+    const nw = Math.max(1, Math.round(cw / 2)), nh = Math.max(1, Math.round(ch / 2));
+    const c = document.createElement('canvas');
+    c.width = nw; c.height = nh;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(cur, 0, 0, cw, ch, 0, 0, nw, nh);
+    cur = c; cw = nw; ch = nh;
+  } while (Math.max(cw, ch) > 360);
+  const x = cur.getContext('2d');
+  const img = x.getImageData(0, 0, cw, ch), d = img.data, n = cw * ch;
+  const lut = new Uint16Array(256);
+  for (let i = GLOW_BLACK; i < 256; i++) lut[i] = (i - GLOW_BLACK) / (255 - GLOW_BLACK) * 255 * 64;
+  const r = Math.max(1, Math.round(Math.max(cw, ch) * 0.017));
+  const a = new Uint16Array(n), tmp = new Uint16Array(n), b = new Uint16Array(n);
+  for (let k = 0; k < 3; k++) {
+    for (let j = 0; j < n; j++) a[j] = lut[d[j * 4 + k]];
+    blur(a, tmp, b, cw, ch, r);
+    for (let j = 0; j < n; j++) d[j * 4 + k] = b[j] / 64;
+  }
+  for (let j = 0; j < n; j++) d[j * 4 + 3] = 255;
+  x.putImageData(img, 0, 0);
+  return cur;
+}
+
 /* ================= page state ================= */
 
 const $ = id => document.getElementById(id);
 const stage = $('stage'), frame = $('frame'), knob = $('knob');
 const beforeC = $('before'), afterC = $('after');
 const snap = $('snap'), snapNote = $('snapNote'), tune = $('tune');
-const glowIn = $('glow'), sharpIn = $('sharp');
+const glowIn = $('glow'), sharpIn = $('sharp'), haloIn = $('halo');
 const narrow = matchMedia('(max-width: 820px)');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -518,28 +552,47 @@ function makeBloom(source, w, h) {
   return mid;
 }
 
+function setAlpha(d, alpha) {
+  for (let j = 0; j < alpha.length; j++) d[j * 4 + 3] = alpha[j];
+}
+
 /* Draws the enhanced photo into ctx at w x h. */
 function renderEnhanced(ctx, source, w, h) {
-  const B = glowIn.value / 100, S = sharpIn.value / 100;
+  const B = glowIn.value / 100, S = sharpIn.value / 100, G = haloIn.value / 100;
   ctx.globalCompositeOperation = 'copy';
   ctx.globalAlpha = 1;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(source, 0, 0, w, h);
+  let alpha = null;                     // transparent pictures keep their exact cut-out
+  if (state.stats.alpha) {
+    const a = ctx.getImageData(0, 0, w, h).data;
+    alpha = new Uint8Array(w * h);
+    for (let j = 0; j < alpha.length; j++) alpha[j] = a[j * 4 + 3];
+  }
   if (B > 0) {
     ctx.globalCompositeOperation = 'screen';
     ctx.globalAlpha = 0.2 * B;
     ctx.drawImage(state.bloom, 0, 0, w, h);
-    if (state.stats.alpha) {            // keep transparent areas transparent
-      ctx.globalCompositeOperation = 'destination-in';
-      ctx.globalAlpha = 1;
-      ctx.drawImage(source, 0, 0, w, h);
-    }
   }
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1;
   const img = ctx.getImageData(0, 0, w, h);
   enhance(img.data, w, h, state.stats, B, S);
+  if (alpha && G === 0) setAlpha(img.data, alpha);
   ctx.putImageData(img, 0, 0);
+  if (G > 0) {
+    const layer = makeGlowLayer(ctx.canvas, w, h);
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = G;
+    ctx.drawImage(layer, 0, 0, w, h);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    if (alpha) {
+      const out = ctx.getImageData(0, 0, w, h);
+      setAlpha(out.data, alpha);
+      ctx.putImageData(out, 0, 0);
+    }
+  }
 }
 
 let afterCtx = null, pending = 0;
@@ -565,12 +618,13 @@ function reflect() {
   snap.setAttribute('aria-pressed', String(state.applied));
   snapNote.textContent = state.applied
     ? '켜짐. 사진 위의 선을 끌어 원본과 비교해 보세요. 다시 누르면 원본으로 돌아가요.'
-    : '한 번 누르면 화사하고 선명해져요.';
+    : '한 번 누르면 화사함, 선명함, 글로우가 한꺼번에 적용돼요.';
   tune.classList.toggle('disabled', !state.applied);
-  glowIn.disabled = sharpIn.disabled = !state.applied;
+  glowIn.disabled = sharpIn.disabled = haloIn.disabled = !state.applied;
   $('saveBtn').disabled = !state.applied || state.busy;
   $('glowOut').textContent = glowIn.value;
   $('sharpOut').textContent = sharpIn.value;
+  $('haloOut').textContent = haloIn.value;
 }
 
 function fit() {
@@ -681,7 +735,7 @@ knob.addEventListener('keydown', e => {
 });
 
 /* ---------- sliders ---------- */
-for (const el of [glowIn, sharpIn]) {
+for (const el of [glowIn, sharpIn, haloIn]) {
   el.addEventListener('input', () => { reflect(); schedulePreview(); });
 }
 
@@ -870,12 +924,13 @@ function drawSample() {
 function start(saved) {
   if (saved && Number.isFinite(saved.b)) glowIn.value = saved.b;
   if (saved && Number.isFinite(saved.s)) sharpIn.value = saved.s;
+  if (saved && Number.isFinite(saved.g)) haloIn.value = saved.g;
   const sample = drawSample();
   setSource(sample, sample.width, sample.height, '예시 사진', 'image/jpeg', true);
   new ResizeObserver(fit).observe(stage);
   addEventListener('resize', fit);
 }
-window.claude?.hot?.snapshot?.(() => ({ b: +glowIn.value, s: +sharpIn.value }));
+window.claude?.hot?.snapshot?.(() => ({ b: +glowIn.value, s: +sharpIn.value, g: +haloIn.value }));
 if (window.claude?.hot?.ready) window.claude.hot.ready(start);
 else start(window.claude?.hot?.data ?? {});
 </script>
